@@ -1,0 +1,8 @@
+{
+  // The Worker's name becomes part of its public URL: learn-mcp-step-01.<your-subdomain>.workers.dev
+  "name": "learn-mcp-step-01",
+  "main": "src/index.ts",
+  // Pinned to the UTC date the step was created. Do not add nodejs_compat:
+  // Node.js compatibility is on by default for dates from 2026-08-04.
+  "compatibility_date": "2026-12-06"
+}
