@@ -1,0 +1,13 @@
+{
+  // The Worker's name becomes part of its public URL: learn-mcp-step-02.<your-subdomain>.workers.dev
+  "name": "learn-mcp-step-02",
+  "main": "src/index.ts",
+  // Pinned to the UTC date the step was created. Do not add nodejs_compat:
+  // Node.js compatibility is on by default for dates from 2026-08-04.
+  "compatibility_date": "2026-12-07",
+  // The notes store, created for this step only. Every copy of the Worker
+  // reads the same namespace, so notes survive between requests.
+  "kv_namespaces": [
+    { "binding": "NOTES", "id": "44038f0027d44e4da046b276bce9078b" }
+  ]
+}
