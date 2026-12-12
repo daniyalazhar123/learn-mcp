@@ -1,0 +1,29 @@
+{
+	// The Worker's name becomes part of its public URL: learn-mcp-step-05.<your-subdomain>.workers.dev
+	"name": "learn-mcp-step-05",
+	"main": "src/index.ts",
+	// Pinned to the UTC date the step was created. Do not add nodejs_compat:
+	// Node.js compatibility is on by default for dates from 2026-08-04.
+	"compatibility_date": "2026-12-12",
+	// Better Auth's public base URL for this Worker. Override in .dev.vars locally
+	// (http://localhost:8787) and update here before deploying if your subdomain differs.
+	// Store BETTER_AUTH_SECRET and DATABASE_URL via `wrangler secret put` (never here).
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-05.smartydaniazhar234.workers.dev"
+	},
+	// The D1 database used ONLY for Better Auth data (users, sessions, organizations,
+	// OAuth clients/tokens/grants, JWKS). Business sales data lives in Neon Postgres.
+	// Before deploying, create this step's own D1 database:
+	//   npx wrangler d1 create learn-mcp-step-05-auth
+	// replace the placeholder database_id below, and apply migrations with:
+	//   npx wrangler d1 migrations apply learn-mcp-step-05-auth --remote
+	
+"d1_databases": [
+  {
+    "binding": "AUTH_DB",
+    "database_name": "learn-mcp-step-05-auth",
+    "database_id": "ba4d5c85-2c02-4c08-958d-8a9da512e9b2",
+    "migrations_dir": "migrations"
+  }
+]
+}
