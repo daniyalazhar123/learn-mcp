@@ -1,0 +1,5 @@
+# Copy this file to .dev.vars (which is git-ignored) for local development.
+# Never commit .dev.vars or real secrets.
+# Generate a secret with: node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+BETTER_AUTH_SECRET=replace-with-a-random-32-byte-secret
+BETTER_AUTH_URL=http://localhost:8787
