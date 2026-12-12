@@ -1,6 +1,7 @@
 import {
   CLIENT_CAPABILITIES_META_KEY,
   PROTOCOL_VERSION_META_KEY,
+  SERVER_INFO_META_KEY,
 } from "@modelcontextprotocol/server";
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -68,6 +69,45 @@ function createSseReader(body: ReadableStream<Uint8Array>) {
   };
 }
 
+describe("step 03 HTTP routing and discovery", () => {
+  it("returns 404 for routes other than /mcp", async () => {
+    const response = await SELF.fetch("https://example.com/");
+    expect(response.status).toBe(404);
+  });
+
+  it("advertises tools, resources (with listChanged), and prompts via server/discover", async () => {
+    const response = await SELF.fetch("https://example.com/mcp", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2026-07-28",
+        "mcp-method": "server/discover",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "discover-1",
+        method: "server/discover",
+        params: {
+          _meta: {
+            [PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+            [CLIENT_CAPABILITIES_META_KEY]: {},
+          },
+        },
+      }),
+    });
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    const dataLine = text.split("\n").find((line: string) => line.startsWith("data:"));
+    const reply = JSON.parse(dataLine ? dataLine.slice(5) : text);
+
+    expect(reply.result._meta[SERVER_INFO_META_KEY].name).toBe("learn-mcp-step-03");
+    expect(reply.result.capabilities.tools).toBeDefined();
+    expect(reply.result.capabilities.resources?.listChanged).toBe(true);
+    expect(reply.result.capabilities.prompts).toBeDefined();
+  });
+});
+
 describe("step 03 notes tools keep no state between requests", () => {
   it("creates and reads 20 notes without mixing one caller's data into another's", async () => {
     const titles = Array.from({ length: 20 }, (_, i) => `note number ${i}`);
@@ -88,6 +128,51 @@ describe("step 03 notes tools keep no state between requests", () => {
       expect(reply.result.structuredContent.note.title).toBe(titles[i]);
       expect(reply.result.structuredContent.note.body).toBe(`body ${i}`);
     });
+  });
+
+  it("supports limit, ordering, and recoverable errors on missing notes", async () => {
+    const before = await callTool("list_notes", { limit: 50, order: "newest" }, "list-before");
+    const beforeTotal: number = before.result.structuredContent.total;
+
+    await callTool("create_note", { title: "First note", body: "One" }, "ord-1");
+    await callTool("create_note", { title: "Second note", body: "Two" }, "ord-2");
+    await callTool("create_note", { title: "Third note", body: "Three" }, "ord-3");
+
+    const expectedTotal = beforeTotal + 3;
+    const truncated = await callTool("list_notes", { limit: 2, order: "newest" }, "list-trunc");
+    expect(truncated.result.structuredContent.notes).toHaveLength(2);
+    expect(truncated.result.structuredContent.total).toBe(expectedTotal);
+    expect(truncated.result.structuredContent.truncated).toBe(true);
+
+    const oldest = await callTool(
+      "list_notes",
+      { limit: Math.min(50, expectedTotal), order: "oldest" },
+      "list-old",
+    );
+    const newest = await callTool(
+      "list_notes",
+      { limit: Math.min(50, expectedTotal), order: "newest" },
+      "list-new",
+    );
+    expect(oldest.result.structuredContent.notes.map((n: { id: string }) => n.id)).toEqual(
+      newest.result.structuredContent.notes.map((n: { id: string }) => n.id).reverse(),
+    );
+
+    const missingGet = await callTool(
+      "get_note",
+      { id: "note_0000000000000000" },
+      "missing-get",
+    );
+    expect(missingGet.result.isError).toBe(true);
+    expect(missingGet.result.content[0].text).toMatch(/not found/i);
+
+    const missingDelete = await callTool(
+      "delete_note",
+      { id: "note_0000000000000000" },
+      "missing-delete",
+    );
+    expect(missingDelete.result.isError).toBe(true);
+    expect(missingDelete.result.content[0].text).toMatch(/not found/i);
   });
 });
 
@@ -140,7 +225,22 @@ describe("step 03 note resources", () => {
     ).toBe(false);
   });
 
-  it("returns an error when reading a missing note resource", async () => {
+  it("returns just the title when reading a title-only note resource", async () => {
+    const created = await callTool("create_note", { title: "Quick reminder" }, "res-title-only");
+    const noteId: string = created.result.structuredContent.note.id;
+    const uri = `note://${noteId}`;
+
+    const read = await callMcp("resources/read", { uri }, "res-read-title-only");
+    expect(read.result.contents).toEqual([
+      {
+        uri,
+        mimeType: "text/plain",
+        text: "Quick reminder",
+      },
+    ]);
+  });
+
+  it("returns an error when reading a missing or malformed note resource", async () => {
     const missing = await callMcp(
       "resources/read",
       { uri: "note://note_0000000000000000" },
@@ -148,6 +248,14 @@ describe("step 03 note resources", () => {
     );
     expect(missing.error).toBeDefined();
     expect(missing.error.message).toMatch(/not found/i);
+
+    const malformed = await callMcp(
+      "resources/read",
+      { uri: "note://not-a-valid-id" },
+      "res-read-malformed",
+    );
+    expect(malformed.error).toBeDefined();
+    expect(malformed.error.message).toMatch(/not found/i);
   });
 });
 
@@ -195,6 +303,13 @@ describe("step 03 summarize_notes prompt", () => {
     );
     expect(blankTagPrompt.result.messages).toHaveLength(1);
     expect(blankTagPrompt.result.messages[0].content.text).toContain("all recent notes");
+
+    const overlongTagPrompt = await callMcp(
+      "prompts/get",
+      { name: "summarize_notes", arguments: { tag: "a".repeat(61) } },
+      "prompts-get-too-long",
+    );
+    expect(overlongTagPrompt.error).toBeDefined();
   });
 });
 

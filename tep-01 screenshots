@@ -1,0 +1,36 @@
+[33mab849a9[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mmain[m[33m, [m[1;33mtag: [m[1;33mstep-02-done[m[33m, [m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m)[m step-02: notes toolset, KV, deploy + Claude + ChatGPT verified
+[33md25d41b[m[33m ([m[1;33mtag: [m[1;33mstep-01-done[m[33m)[m step-01: hello world MCP server, deploy + Claude + ChatGPT verified
+[33mad3eb75[m Merge update agents.md and bootcamp feedback from a full run pull request #15 from panaversity/feedback/bootcamp-fixes
+[33m3b66a3f[m[33m ([m[1;31mupstream/feedback/bootcamp-fixes[m[33m)[m Security checks that can fail, and step details that mislead
+[33m71e0e11[m Client testing: what works in Claude and ChatGPT today
+[33mc6202cf[m Packages and SDK v2: name the right packages and helpers
+[33m6908752[m Copying a step: one rule in AGENTS.md, and the free-plan D1 limit
+[33mc804dee[m add achectesture is the control
+[33m434a904[m add take charge of your own learning and define outcomes
+[33me979365[m add typescript as default
+[33m57becaa[m update for universal ai apps
+[33mf011145[m Add AI-Native Founders Academy guidance
+[33m8b901d7[m add ai-native services
+[33mb7dc8bb[m add codex use in the method
+[33mc3685e7[m minor update to method
+[33m6e2e5e6[m update the panaversity method
+[33m18db615[m add panaversity ai method
+[33m1714173[m add mcp story
+[33m9ead55f[m add announcement page
+[33mb1b506f[m discussing alternatives to typescript and cloudflare workers
+[33m2bf8f69[m add architectural advantage
+[33m063fd7e[m add panaversity stack
+[33mdba7121[m final update
+[33m33ecca2[m update form
+[33md9873b3[m questions go in a repo issue
+[33m168005d[m final update before announcing hackathon
+[33m42fde93[m update to sync with book changes
+[33m1993e49[m added link to new claude projects
+[33m09b06de[m made a para easier to read
+[33m04635fb[m add ou4 git human in the loop philosophy
+[33m466d97a[m add step 00 and a single company across all steps
+[33m2e8840a[m add the link to cost page
+[33mcb2e78e[m rebranding to bootcamp and adding cost
+[33m4308199[m update for 2 years of mcp
+[33m0246834[m initial work
+[33ma1d1666[m Initial commit

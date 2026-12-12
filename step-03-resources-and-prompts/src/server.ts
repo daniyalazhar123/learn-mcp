@@ -44,8 +44,15 @@ async function readNote(id: string): Promise<Note | null> {
 }
 
 async function listAllNotes(): Promise<Note[]> {
-  const listed = await env.NOTES.list({ prefix: NOTE_PREFIX });
-  const raws = await Promise.all(listed.keys.map((key) => env.NOTES.get(key.name, "json")));
+  const keys: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const listed = await env.NOTES.list({ prefix: NOTE_PREFIX, cursor });
+    for (const key of listed.keys) keys.push(key.name);
+    cursor = listed.list_complete ? undefined : listed.cursor;
+  } while (cursor);
+
+  const raws = await Promise.all(keys.map((name) => env.NOTES.get(name, "json")));
   return raws.flatMap((raw) => {
     const parsed = noteSchema.safeParse(raw);
     return parsed.success ? [parsed.data] : [];
@@ -244,10 +251,11 @@ export function buildServer(notify?: ServerNotifier): McpServer {
       mimeType: "text/plain",
     },
     async (uri, variables) => {
-      const id = typeof variables.id === "string" ? variables.id : "";
-      const note = id ? await readNote(id) : null;
+      const parsedId = noteIdSchema.safeParse(variables.id);
+      const note = parsedId.success ? await readNote(parsedId.data) : null;
       if (!note) {
-        throw new ResourceNotFoundError(uri.href, `Note ${id || uri.href} was not found.`);
+        const displayId = typeof variables.id === "string" && variables.id ? variables.id : uri.href;
+        throw new ResourceNotFoundError(uri.href, `Note ${displayId} was not found.`);
       }
       const text = note.body ? `${note.title}\n\n${note.body}` : note.title;
       return {
@@ -274,8 +282,9 @@ export function buildServer(notify?: ServerNotifier): McpServer {
         tag: z
           .string()
           .trim()
+          .max(60)
           .optional()
-          .describe("Optional tag or topic to focus the summary on (for example, renewals or pricing)."),
+          .describe("Optional tag or topic to focus the summary on, up to 60 characters (for example, renewals or pricing)."),
       }),
     },
     ({ tag }) => {
