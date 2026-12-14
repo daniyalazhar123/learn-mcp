@@ -1,0 +1,44 @@
+{
+	// The Worker's name becomes part of its public URL: learn-mcp-step-06.<your-subdomain>.workers.dev
+	"name": "learn-mcp-step-06",
+	"main": "src/index.ts",
+	// Pinned to the UTC date the step was created. Do not add nodejs_compat:
+	// Node.js compatibility is on by default for dates from 2026-08-04.
+	"compatibility_date": "2026-12-12",
+	// Better Auth's public base URL for this Worker. Override in .dev.vars locally
+	// (http://localhost:8787) and update here before deploying if your subdomain differs.
+	// Store BETTER_AUTH_SECRET via `npx wrangler secret put BETTER_AUTH_SECRET` (never here).
+	// The Worker reaches Neon ONLY through HYPERDRIVE — no DATABASE_URL secret is bound.
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-06.smartydaniazhar234.workers.dev"
+	},
+	// The D1 database used ONLY for Better Auth data (users, sessions, organizations,
+	// OAuth clients/tokens/grants, JWKS). Business sales data lives in Neon Postgres.
+	// Before deploying, create this step's own D1 database:
+	//   npx wrangler d1 create learn-mcp-step-06-auth
+	// replace the placeholder database_id below, and apply migrations with:
+	//   npx wrangler d1 migrations apply learn-mcp-step-06-auth --remote
+	"d1_databases": [
+		{
+			"binding": "AUTH_DB",
+			"database_name": "learn-mcp-step-06-auth",
+			"database_id": "66a55967-521b-4634-b9d8-0c1fcb2d485b",
+			"migrations_dir": "migrations"
+		}
+	],
+	// Cloudflare Hyperdrive pools connections to the step-06 Neon production branch
+	// using the least-privilege connector role (stockroom_app, NOBYPASSRLS).
+	// Query caching MUST be disabled because Hyperdrive's cache does not key on
+	// Postgres session settings like app.tenant_id (book lesson 19.9):
+	//   npx wrangler hyperdrive create learn-mcp-step-06-neon \
+	//     --connection-string="postgresql://stockroom_app:<PASSWORD>@<NEON_PROD_HOST>/neondb?sslmode=require" \
+	//     --caching-disabled=true
+	// Locally, supply CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE in .dev.vars
+	// (never commit a localConnectionString with a password here).
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE",
+			"id": "1e7a2d7c576e47568f599b62c9c2fac1"
+		}
+	]
+}

@@ -1,0 +1,21 @@
+# Copy this file to .dev.vars (which is git-ignored) for local development.
+# Never commit .dev.vars, passwords, or real connection strings.
+#
+# Generate BETTER_AUTH_SECRET with:
+#   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+BETTER_AUTH_SECRET=replace-with-a-random-32-byte-secret
+BETTER_AUTH_URL=http://localhost:8787
+
+# Local Hyperdrive connection string for `npm run dev` and `npm test`.
+# Point this at your Neon dev branch using the least-privilege connector role (stockroom_app, NOBYPASSRLS).
+# Wrangler automatically reads CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_<BINDING_NAME>.
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgresql://stockroom_app:replace-with-connector-password@ep-dev-example.region.aws.neon.tech/neondb?sslmode=require
+
+# Owner connection string used ONLY by local migration and seed scripts (`npm run db:migrate`, `npm run db:seed`)
+# and by tests that verify admin/migration behavior and query-level org_id checks.
+# Never set this as a Cloudflare Worker secret once the server uses Hyperdrive.
+OWNER_DATABASE_URL=postgresql://neondb_owner:replace-with-owner-password@ep-dev-example.region.aws.neon.tech/neondb?sslmode=require
+
+# Optional password applied by `npm run db:migrate` to the `stockroom_app` connector role
+# so the role password is never hardcoded in SQL migrations.
+CONNECTOR_ROLE_PASSWORD=replace-with-connector-password
