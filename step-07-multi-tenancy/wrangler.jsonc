@@ -1,0 +1,54 @@
+{
+	// The Worker's name becomes part of its public URL: learn-mcp-step-07.<your-subdomain>.workers.dev
+	"name": "learn-mcp-step-07",
+	"main": "src/index.ts",
+	// Pinned to the UTC date this step was created (local date ahead of UTC is rejected).
+	// Do not add nodejs_compat: Node.js compatibility is enabled by default from 2026-08-04.
+	"compatibility_date": "2026-12-12",
+	// Better Auth's public base URL for this Worker. Override in .dev.vars locally
+	// (http://localhost:8787) and update here before deploying if your subdomain differs.
+	// Store BETTER_AUTH_SECRET via `wrangler secret put BETTER_AUTH_SECRET` (never here).
+	// The Worker reaches Neon ONLY through Hyperdrive and holds no Neon connection strings.
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-07.smartydaniazhar234.workers.dev"
+	},
+	// D1 database used ONLY for Better Auth data and the tenant tier/binding registry.
+	// Before deploying, create this step's own D1 database:
+	//   npx wrangler d1 create learn-mcp-step-07-auth
+	// replace the placeholder database_id below, and apply migrations with:
+	//   npx wrangler d1 migrations apply learn-mcp-step-07-auth --remote
+	"d1_databases": [
+		{
+			"binding": "AUTH_DB",
+			"database_name": "learn-mcp-step-07-auth",
+			"database_id": "a604e336-f6be-443f-94bf-7b1c3d3f3d3b",
+			"migrations_dir": "migrations"
+		}
+	],
+	// Workers KV namespace used to cache per-company settings under org:<orgId>:settings.
+	// Before deploying, create this step's own KV namespace:
+	//   npx wrangler kv namespace create SETTINGS_KV
+	// and replace the placeholder id below.
+	"kv_namespaces": [
+		{
+			"binding": "SETTINGS_KV",
+			"id": "eb189aba9c9044678e472488e830ae8c"
+		}
+	],
+	// Hyperdrive bindings for Neon Postgres (MUST be created with --caching-disabled=true
+	// because Hyperdrive query caching does not inspect per-transaction app.tenant_id):
+	//   npx wrangler hyperdrive create learn-mcp-step-07-shared --connection-string="<connector-role-url>" --caching-disabled=true
+	//   npx wrangler hyperdrive create learn-mcp-step-07-enterprise --connection-string="<enterprise-connector-role-url>" --caching-disabled=true
+	// Locally, supply connection strings via CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_<BINDING>
+	// in .dev.vars (git-ignored) — never put connection strings or passwords in this file.
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE_SHARED",
+			"id": "4e11bc46c0f24067906875964d85ea92"
+		},
+		{
+			"binding": "HYPERDRIVE_ENTERPRISE",
+			"id": "9367878aee934050adfd1126a38595cc"
+		}
+	]
+}
