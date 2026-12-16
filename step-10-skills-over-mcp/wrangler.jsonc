@@ -19,17 +19,25 @@
 			"id": "dc1d7537801243098ee9d66996f1f38f"
 		}
 	],
-	// Create Step 10 Neon branches (step-10-shared and step-10-enterprise),
-	// then create two new Hyperdrive configs (caching disabled) and paste their IDs below.
-	// Never reuse Step 09 or Step 08 Hyperdrive IDs.
+	// Step 10 Hyperdrive configs (query caching disabled, user stockroom_connector).
+	// Because the Neon free-plan branch limit (10) is full and earlier branches have children,
+	// Step 10 reuses Neon branches step-09-shared and step-09-enterprise through fresh Step 10 Hyperdrive IDs.
 	"hyperdrive": [
 		{
 			"binding": "HYPERDRIVE_SHARED",
-			"id": "REPLACE_WITH_STEP_10_SHARED_HYPERDRIVE_ID"
+			"id": "4677e25a32764c2f989ff96669428c1e"
 		},
 		{
 			"binding": "HYPERDRIVE_ENTERPRISE",
-			"id": "REPLACE_WITH_STEP_10_ENTERPRISE_HYPERDRIVE_ID"
+			"id": "78bf206f15344c1d93a9fdb684cbc5f3"
+		}
+	],
+	// Bundle versioned SKILL.md files as plain text at build time (zero runtime filesystem reads).
+	"rules": [
+		{
+			"type": "Text",
+			"globs": ["**/*.md"],
+			"fallthrough": true
 		}
 	]
 }

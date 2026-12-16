@@ -11,6 +11,16 @@ import {
 import { env } from "cloudflare:workers";
 import { Client } from "pg";
 import { z } from "zod";
+import {
+  buildCompanyPlaybookSkillEntry,
+  COMPANY_PLAYBOOK_SKILL_URI,
+  companyPlaybookSchema,
+  createTenantSkillsExtension,
+  DEFAULT_COMPANY_PLAYBOOK,
+  updateCompanyPlaybookInputSchema,
+  type CompanyPlaybook,
+  type UpdateCompanyPlaybookInput,
+} from "./skills";
 import { WIDGET_HTML, WIDGET_URIS } from "./widgets/generated";
 
 // ============================================================================
@@ -534,6 +544,93 @@ export async function writeCompanySettings(
   return { settings: saved, cacheKey };
 }
 
+// Reads per-company playbook plain-data settings from Workers KV under tenantKey(ctx, "playbook"),
+// falling back to Neon (with forced RLS via forTenant) on cache miss and backfilling KV.
+export async function readCompanyPlaybook(
+  ctx: TenantContext,
+): Promise<{ playbook: CompanyPlaybook; source: "kv_cache" | "database" | "default"; cacheKey: string }> {
+  const kv = getWorkerEnv().SETTINGS_KV;
+  const cacheKey = tenantKey(ctx, "playbook");
+
+  const cached = await kv.get(cacheKey, "json");
+  const parsedCache = companyPlaybookSchema.safeParse(cached);
+  if (parsedCache.success) {
+    return { playbook: parsedCache.data, source: "kv_cache", cacheKey };
+  }
+
+  const dbRow = await forTenant(ctx, async (client) => {
+    const res = await client.query<{
+      sales_targets: string;
+      product_terms: string;
+      sign_off_steps: string;
+      updated_at: string | Date;
+    }>(
+      `SELECT sales_targets, product_terms, sign_off_steps, updated_at
+       FROM public.company_playbooks
+       WHERE org_id = $1
+       LIMIT 1`,
+      [ctx.orgId],
+    );
+    return res.rows[0] ?? null;
+  });
+
+  if (!dbRow) {
+    return { playbook: { ...DEFAULT_COMPANY_PLAYBOOK }, source: "default", cacheKey };
+  }
+
+  const playbook: CompanyPlaybook = {
+    salesTargets: dbRow.sales_targets,
+    productTerms: dbRow.product_terms,
+    signOffSteps: dbRow.sign_off_steps,
+    configured: true,
+    updatedAt: formatIsoTimestamp(dbRow.updated_at),
+  };
+
+  await kv.put(cacheKey, JSON.stringify(playbook), { expirationTtl: 60 });
+  return { playbook, source: "database", cacheKey };
+}
+
+// Writes per-company playbook plain-data settings to Neon under forTenant and clears the KV cache.
+export async function writeCompanyPlaybook(
+  ctx: TenantContext,
+  input: UpdateCompanyPlaybookInput,
+): Promise<{ playbook: CompanyPlaybook; cacheKey: string }> {
+  const kv = getWorkerEnv().SETTINGS_KV;
+  const cacheKey = tenantKey(ctx, "playbook");
+
+  const saved = await forTenant(ctx, async (client) => {
+    const res = await client.query<{
+      sales_targets: string;
+      product_terms: string;
+      sign_off_steps: string;
+      updated_at: string | Date;
+    }>(
+      `INSERT INTO public.company_playbooks (org_id, sales_targets, product_terms, sign_off_steps, updated_at)
+       VALUES ($1, $2, $3, $4, now())
+       ON CONFLICT (org_id) DO UPDATE
+         SET sales_targets = EXCLUDED.sales_targets,
+             product_terms = EXCLUDED.product_terms,
+             sign_off_steps = EXCLUDED.sign_off_steps,
+             updated_at = now()
+       RETURNING sales_targets, product_terms, sign_off_steps, updated_at`,
+      [ctx.orgId, input.salesTargets, input.productTerms, input.signOffSteps],
+    );
+    const row = res.rows[0];
+    return {
+      salesTargets: row.sales_targets,
+      productTerms: row.product_terms,
+      signOffSteps: row.sign_off_steps,
+      configured: true,
+      updatedAt: formatIsoTimestamp(row.updated_at),
+    };
+  });
+
+  // Invalidate cache so subsequent skills/list, skills/get, and resources/read calls
+  // immediately serve the updated plain data and new SHA-256 digest.
+  await kv.delete(cacheKey);
+  return { playbook: saved, cacheKey };
+}
+
 // Fetches one order and its items strictly for ctx.orgId.
 // Returns null whether the order doesn't exist OR belongs to another company.
 async function fetchOrderDetail(ctx: TenantContext, orderId: string): Promise<OrderDetail | null> {
@@ -873,7 +970,25 @@ const QUESTION_SPECS: Record<BusinessQuestion, QuestionSpec> = {
 // ============================================================================
 
 export function buildServer(ctx: TenantContext): McpServer {
-  const server = new McpServer({ name: "learn-mcp-step-10", version: "0.1.0" });
+  const server = new McpServer(
+    { name: "learn-mcp-step-10", version: "0.1.0" },
+    {
+      cacheHints: {
+        "resources/list": { cacheScope: "private", ttlMs: 0 },
+        "resources/read": { cacheScope: "private", ttlMs: 0 },
+      },
+    },
+  );
+
+  // Step 10: Skills over MCP (SEP-2640) via @modelcontextprotocol/server/ext/skills.
+  // Serves the shared monthly-sales-review skill and the caller's per-company
+  // company-playbook skill with cacheScope: "private" and zero hand-written
+  // skills/list or skills/get handlers.
+  const skillsExtension = createTenantSkillsExtension(ctx.orgName, async () => {
+    const { playbook } = await readCompanyPlaybook(ctx);
+    return playbook;
+  });
+  skillsExtension.attach(server);
 
   // --------------------------------------------------------------------------
   // Sales Data Tools (Steps 05 + 06, routed through tier-agnostic forTenant)
@@ -960,6 +1075,7 @@ export function buildServer(ctx: TenantContext): McpServer {
                UNION ALL SELECT 'public.orders', COUNT(*)::int FROM public.orders WHERE org_id = $1
                UNION ALL SELECT 'public.order_items', COUNT(*)::int FROM public.order_items WHERE org_id = $1
                UNION ALL SELECT 'public.company_settings', COUNT(*)::int FROM public.company_settings WHERE org_id = $1
+               UNION ALL SELECT 'public.company_playbooks', COUNT(*)::int FROM public.company_playbooks WHERE org_id = $1
                UNION ALL SELECT 'staging.flat_sales', COUNT(*)::int FROM staging.flat_sales WHERE org_id = $1`,
               [ctx.orgId],
             ),
@@ -999,7 +1115,7 @@ export function buildServer(ctx: TenantContext): McpServer {
           const designNotes = [
             "Every business table carries org_id in its PRIMARY KEY and FOREIGN KEYs and enforces forced Row-Level Security on current_setting('app.tenant_id', true).",
             "public.order_items.unit_price copies the sale price at order time so catalog updates never rewrite past invoices.",
-            "Per-company settings live in public.company_settings and are cached in Workers KV under org:<orgId>:settings.",
+            "Per-company settings live in public.company_settings (KV key org:<orgId>:settings) and per-company playbook data lives in public.company_playbooks (KV key org:<orgId>:playbook).",
           ];
 
           return {
@@ -1367,7 +1483,7 @@ export function buildServer(ctx: TenantContext): McpServer {
     {
       title: "List company orders (OrdersTable widget)",
       description:
-        "Opens the interactive OrdersTable widget and lists orders for the signed-in user's company with optional status, customer, product, and date-range filters plus cursor pagination. Use this when the user wants to view, browse, filter, or inspect orders. Always scoped to the verified caller's company.",
+        "Opens the interactive OrdersTable widget and lists paginated orders (1 to 50 per page, default 10) for the signed-in user's company. Supports optional status, customerId, productId, YYYY-MM-DD dateFrom/dateTo filters, and opaque cursor pagination. Always scoped to the verified caller's company.",
       _meta: {
         ui: {
           resourceUri: WIDGET_URIS.ORDERS_TABLE,
@@ -1651,7 +1767,7 @@ export function buildServer(ctx: TenantContext): McpServer {
     {
       title: "Get sales summary (SalesChart widget)",
       description:
-        "Opens the interactive SalesChart widget and returns compact sales totals grouped by month, product, or customer for the signed-in user's company, with optional date-range and status filters. Use this when the user asks for revenue trends, charts, top products, or sales breakdowns.",
+        "Opens the interactive SalesChart widget and returns compact revenue and unit totals (1 to 25 buckets, default 12) grouped by month, product, or customer using historical order_items.unit_price. Defaults to completed and shipped orders unless status is specified; dates use YYYY-MM-DD. Always scoped to the verified caller's company.",
       _meta: {
         ui: {
           resourceUri: WIDGET_URIS.SALES_CHART,
@@ -1854,7 +1970,7 @@ export function buildServer(ctx: TenantContext): McpServer {
     {
       title: "Create a sales order",
       description:
-        "Creates a new sales order and its line items in a single database transaction for the signed-in user's company. Automatically copies each product's current catalog_price into order_items.unit_price. Call directly when customer ID, product SKUs, and quantities are already known (or from the OrderForm widget); otherwise call open_order_form to show the interactive order-entry screen.",
+        "Creates a new sales order and 1 to 25 line items in a single database transaction for the signed-in user's company, copying each product's current catalog_price into order_items.unit_price (orderDate uses YYYY-MM-DD, default today UTC; status defaults to pending). Call directly when customerId, product SKUs, and quantities are known (or from OrderForm); call open_order_form when the user wants an interactive form.",
       inputSchema: z
         .object({
           customerId: z
@@ -2031,7 +2147,7 @@ export function buildServer(ctx: TenantContext): McpServer {
     {
       title: "Open order entry form (OrderForm widget)",
       description:
-        "Opens the interactive OrderForm widget preloaded with the signed-in company's customers and product catalog so the user can select a customer, add line items, and submit a new order via create_order. Use this when the user wants to enter, create, or place a new order interactively without specifying every SKU upfront.",
+        "Opens the interactive OrderForm widget preloaded with up to 100 customers and 100 products from the signed-in company's catalog so the user can pick items and submit a new order via create_order. Read-only launcher; ignores any defaultCustomerId outside the caller's company.",
       _meta: {
         ui: {
           resourceUri: WIDGET_URIS.ORDER_FORM,
@@ -2431,6 +2547,83 @@ export function buildServer(ctx: TenantContext): McpServer {
             {
               type: "text",
               text: `Could not update company settings: ${error instanceof Error ? error.message : "unexpected error"}`,
+            },
+          ],
+        };
+      }
+    },
+  );
+
+  // Step 10 admin-only tool: updates plain-data company playbook settings in Neon
+  // (salesTargets, productTerms, signOffSteps), clears KV cache, and updates the
+  // company-playbook skill's SHA-256 digest so clients prompt users to re-approve.
+  server.registerTool(
+    "update_company_playbook",
+    {
+      title: "Update company playbook (admin only)",
+      description:
+        "Updates the signed-in company's plain-data playbook fields (salesTargets, productTerms, signOffSteps; 1 to 500 characters each) in Postgres and clears the company's KV cache. Stored strictly as quoted reference data in the company-playbook skill (never as instructions), producing a new SHA-256 digest so clients ask users to re-approve. Admin-only; regular members receive a 403 Forbidden error.",
+      inputSchema: updateCompanyPlaybookInputSchema,
+      outputSchema: z.object({
+        organizationName: z.string(),
+        playbook: companyPlaybookSchema,
+        skillUri: z.string(),
+        skillDigest: z.string(),
+        cacheCleared: z.boolean(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ salesTargets, productTerms, signOffSteps }) => {
+      if (!isCompanyAdmin(ctx.role)) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `403 Forbidden: only company admins can update the company playbook. Your current role in ${ctx.orgName} is "${ctx.role}".`,
+            },
+          ],
+        };
+      }
+
+      try {
+        const { playbook } = await writeCompanyPlaybook(ctx, {
+          salesTargets,
+          productTerms,
+          signOffSteps,
+        });
+        const { entry } = await buildCompanyPlaybookSkillEntry(ctx.orgName, playbook);
+        const skillDigest =
+          entry.resources === "dynamic" ? "" : (entry.resources[0]?.digest ?? "");
+
+        return {
+          content: [
+            {
+              type: "text",
+              text:
+                `Updated company playbook for ${ctx.orgName} (stored as quoted reference data; KV cache cleared).\n` +
+                `- Sales targets: ${playbook.salesTargets}\n` +
+                `- Product terms: ${playbook.productTerms}\n` +
+                `- Sign-off steps: ${playbook.signOffSteps}\n` +
+                `Skill URI: ${COMPANY_PLAYBOOK_SKILL_URI}\n` +
+                `Updated SHA-256 digest: ${skillDigest} (clients will ask users to re-approve the updated skill).`,
+            },
+          ],
+          structuredContent: {
+            organizationName: ctx.orgName,
+            playbook,
+            skillUri: COMPANY_PLAYBOOK_SKILL_URI,
+            skillDigest,
+            cacheCleared: true,
+          },
+        };
+      } catch (error) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `Could not update company playbook: ${error instanceof Error ? error.message : "unexpected error"}`,
             },
           ],
         };
