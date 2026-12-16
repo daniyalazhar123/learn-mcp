@@ -1,0 +1,35 @@
+{
+	"name": "learn-mcp-step-10",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-16",
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-10.smartydaniazhar234.workers.dev"
+	},
+	"d1_databases": [
+		{
+			"binding": "AUTH_DB",
+			"database_name": "learn-mcp-step-10-auth",
+			"database_id": "a57fcb32-1731-45f1-8ed4-38a46a9dbedc",
+			"migrations_dir": "migrations"
+		}
+	],
+	"kv_namespaces": [
+		{
+			"binding": "SETTINGS_KV",
+			"id": "dc1d7537801243098ee9d66996f1f38f"
+		}
+	],
+	// Create Step 10 Neon branches (step-10-shared and step-10-enterprise),
+	// then create two new Hyperdrive configs (caching disabled) and paste their IDs below.
+	// Never reuse Step 09 or Step 08 Hyperdrive IDs.
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE_SHARED",
+			"id": "REPLACE_WITH_STEP_10_SHARED_HYPERDRIVE_ID"
+		},
+		{
+			"binding": "HYPERDRIVE_ENTERPRISE",
+			"id": "REPLACE_WITH_STEP_10_ENTERPRISE_HYPERDRIVE_ID"
+		}
+	]
+}

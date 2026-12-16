@@ -1,0 +1,32 @@
+{
+	"name": "learn-mcp-step-09",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-15",
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-09.smartydaniazhar234.workers.dev"
+	},
+	"d1_databases": [
+		{
+			"binding": "AUTH_DB",
+			"database_name": "learn-mcp-step-09-auth",
+			"database_id": "3264efaa-6674-41da-864d-0f6ecf4d2fdc",
+			"migrations_dir": "migrations"
+		}
+	],
+	"kv_namespaces": [
+		{
+			"binding": "SETTINGS_KV",
+			"id": "1c5b04a30bc4432b985136550f76a873"
+		}
+	],
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE_SHARED",
+			"id": "4ae9b13f768f441d827358d6ca8f674e"
+		},
+		{
+			"binding": "HYPERDRIVE_ENTERPRISE",
+			"id": "a91f534bfd9d41d3b05d9307e82910b0"
+		}
+	]
+}
