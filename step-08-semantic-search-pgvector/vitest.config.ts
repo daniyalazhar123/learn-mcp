@@ -38,8 +38,10 @@ function readEnvOrDevVars(stepDir: string, keys: string[]): string {
   return "";
 }
 
-// Runs the tests inside the Cloudflare Workers runtime (workerd) so Auth, D1,
-// Workers KV, Hyperdrive bindings, and MCP routing behave like production.
+// Runs the tests inside the Cloudflare Workers runtime (workerd) with remoteBindings: false
+// and USE_TEST_EMBEDDER="1" so unit tests and CI need no network and no Cloudflare login.
+// By default TEST_HAS_REAL_POSTGRES is off (offline RLS + pgvector test driver); set
+// TEST_USE_REAL_POSTGRES=1 in the environment to run against live Neon branches.
 export default defineConfig(async () => {
   const stepDir = import.meta.dirname;
   const migrationsPath = path.join(stepDir, "migrations");
@@ -62,7 +64,10 @@ export default defineConfig(async () => {
     "ENTERPRISE_OWNER_DATABASE_URL",
   ]);
 
-  const hasRealPostgres = Boolean(sharedConnectorUrl && enterpriseConnectorUrl);
+  const wantRealPostgres = process.env.TEST_USE_REAL_POSTGRES?.trim() === "1";
+  const hasRealPostgres = Boolean(
+    wantRealPostgres && sharedConnectorUrl && enterpriseConnectorUrl,
+  );
 
   const effectiveSharedUrl =
     sharedConnectorUrl ||
@@ -77,9 +82,30 @@ export default defineConfig(async () => {
   process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ENTERPRISE =
     effectiveEnterpriseUrl;
 
+  const migration0006Path = path.join(stepDir, "db", "migrations", "0006_policy_pgvector.sql");
+  const migration0006Sql = fs.existsSync(migration0006Path)
+    ? fs.readFileSync(migration0006Path, "utf8")
+    : "";
+
+  const migration0008Path = path.join(
+    stepDir,
+    "db",
+    "migrations",
+    "0008_fix_policy_pgvector_schema.sql",
+  );
+  const migration0008Sql = fs.existsSync(migration0008Path)
+    ? fs.readFileSync(migration0008Path, "utf8")
+    : "";
+
+  const retrievalEvalPath = path.join(stepDir, "evals", "retrieval.json");
+  const retrievalEvalJson = fs.existsSync(retrievalEvalPath)
+    ? fs.readFileSync(retrievalEvalPath, "utf8")
+    : "";
+
   return {
     plugins: [
       cloudflareTest({
+        remoteBindings: false,
         wrangler: { configPath: "./wrangler.jsonc" },
         miniflare: {
           hyperdrives: {
@@ -90,15 +116,23 @@ export default defineConfig(async () => {
             TEST_MIGRATIONS: migrations,
             BETTER_AUTH_SECRET: "test-secret-must-be-at-least-32-characters-long-for-better-auth",
             BETTER_AUTH_URL: "https://example.com",
+            USE_TEST_EMBEDDER: "1",
             TEST_HAS_REAL_POSTGRES: hasRealPostgres ? "1" : "",
-            TEST_SHARED_OWNER_DATABASE_URL: sharedOwnerUrl,
-            TEST_ENTERPRISE_OWNER_DATABASE_URL: enterpriseOwnerUrl,
+            TEST_SHARED_OWNER_DATABASE_URL: wantRealPostgres ? sharedOwnerUrl : "",
+            TEST_ENTERPRISE_OWNER_DATABASE_URL: wantRealPostgres ? enterpriseOwnerUrl : "",
+            TEST_MIGRATION_0006_SQL: migration0006Sql,
+            TEST_MIGRATION_0008_SQL: migration0008Sql,
+            TEST_RETRIEVAL_EVAL_JSON: retrievalEvalJson,
           },
         },
       }),
     ],
     test: {
       include: ["test/**/*.test.ts"],
+      maxWorkers: 1,
+      isolate: false,
+      testTimeout: 30_000,
+      hookTimeout: 30_000,
     },
   };
 });

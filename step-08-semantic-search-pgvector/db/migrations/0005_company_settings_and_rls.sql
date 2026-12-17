@@ -68,11 +68,19 @@ BEGIN
       NOBYPASSRLS;
   ELSE
     ALTER ROLE stockroom_connector
-      NOSUPERUSER
       NOCREATEDB
       NOCREATEROLE
       NOINHERIT
       NOBYPASSRLS;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM pg_roles
+    WHERE rolname = 'stockroom_connector'
+      AND rolsuper IS NOT FALSE
+  ) THEN
+    RAISE EXCEPTION 'stockroom_connector must have rolsuper = false';
   END IF;
 END
 $$;

@@ -49,6 +49,26 @@ interface ProductRecord {
   category_id: string;
   name: string;
   catalog_price: number;
+  description: string;
+  description_embedding: number[] | null;
+}
+
+interface PolicyDocumentRecord {
+  org_id: string;
+  document_id: string;
+  title: string;
+  source: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface PolicyPassageRecord {
+  org_id: string;
+  document_id: string;
+  line: number;
+  content: string;
+  embedding: number[];
+  created_at: string;
 }
 
 interface OrderRecord {
@@ -83,6 +103,8 @@ interface InMemoryDatabase {
   orders: OrderRecord[];
   order_items: OrderItemRecord[];
   company_settings: CompanySettingsRecord[];
+  policy_documents: PolicyDocumentRecord[];
+  policy_passages: PolicyPassageRecord[];
 }
 
 function createEmptyDb(): InMemoryDatabase {
@@ -93,7 +115,36 @@ function createEmptyDb(): InMemoryDatabase {
     orders: [],
     order_items: [],
     company_settings: [],
+    policy_documents: [],
+    policy_passages: [],
   };
+}
+
+function parsePgVectorLiteral(raw: unknown): number[] {
+  if (Array.isArray(raw)) return raw.map(Number);
+  if (typeof raw !== "string") throw new Error("Invalid vector literal");
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) {
+    throw new Error("Vector literal must be enclosed in [...]");
+  }
+  return trimmed
+    .slice(1, -1)
+    .split(",")
+    .map((part) => Number(part.trim()));
+}
+
+function vectorCosineDistance(a: number[], b: number[]): number {
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  if (normA === 0 || normB === 0) return 1;
+  return 1 - dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
 const routedBindingsLog: Array<{ binding: TenantDatabaseBinding; tenantId: string | null }> = [];
@@ -445,6 +496,216 @@ function createRlsTestDriver() {
           return { rows: rows as unknown as R[], rowCount: rows.length };
         }
 
+        // Planted-bug / direct RLS check on policy_passages (no WHERE clause)
+        if (
+          upper === "SELECT DOCUMENT_ID, LINE, ORG_ID, CONTENT FROM PUBLIC.POLICY_PASSAGES ORDER BY DOCUMENT_ID ASC, LINE ASC" ||
+          upper === "SELECT DOCUMENT_ID, LINE FROM PUBLIC.POLICY_PASSAGES"
+        ) {
+          const visible = rlsFilter(db.policy_passages)
+            .slice()
+            .sort((a, b) => a.document_id.localeCompare(b.document_id) || a.line - b.line)
+            .map((p) => ({
+              document_id: p.document_id,
+              line: p.line,
+              org_id: p.org_id,
+              content: p.content,
+            }));
+          return { rows: visible as unknown as R[], rowCount: visible.length };
+        }
+
+        // Check if policy_documents row already exists for (org_id, document_id)
+        if (
+          upper.includes("FROM PUBLIC.POLICY_DOCUMENTS") &&
+          upper.includes("WHERE ORG_ID = $1 AND DOCUMENT_ID = $2")
+        ) {
+          const [orgId, docId] = values as [string, string];
+          const rows = rlsFilter(db.policy_documents)
+            .filter((d) => d.org_id === orgId && d.document_id === docId)
+            .map((d) => ({ ...d }));
+          return { rows: rows as unknown as R[], rowCount: rows.length };
+        }
+
+        // UPSERT / INSERT INTO public.policy_documents
+        if (upper.startsWith("INSERT INTO PUBLIC.POLICY_DOCUMENTS")) {
+          const [orgId, documentId, title, source = "mcp"] = values as [
+            string,
+            string,
+            string,
+            string?,
+          ];
+          assertRlsWrite(orgId);
+          const now = new Date().toISOString();
+          const existing = db.policy_documents.find(
+            (d) => d.org_id === orgId && d.document_id === documentId,
+          );
+          if (existing) {
+            existing.title = title;
+            existing.source = source ?? "mcp";
+            existing.updated_at = now;
+            return { rows: [{ ...existing } as unknown as R], rowCount: 1 };
+          }
+          const created: PolicyDocumentRecord = {
+            org_id: orgId,
+            document_id: documentId,
+            title,
+            source: source ?? "mcp",
+            created_at: now,
+            updated_at: now,
+          };
+          db.policy_documents.push(created);
+          return { rows: [{ ...created } as unknown as R], rowCount: 1 };
+        }
+
+        // DELETE FROM public.policy_passages WHERE org_id = $1 AND document_id = $2
+        if (upper.startsWith("DELETE FROM PUBLIC.POLICY_PASSAGES")) {
+          const [orgId, documentId] = values as [string, string];
+          assertRlsWrite(orgId);
+          const before = db.policy_passages.length;
+          db.policy_passages = db.policy_passages.filter(
+            (p) => !(p.org_id === orgId && p.document_id === documentId),
+          );
+          return { rows: [], rowCount: before - db.policy_passages.length };
+        }
+
+        // INSERT INTO public.policy_passages
+        if (upper.startsWith("INSERT INTO PUBLIC.POLICY_PASSAGES")) {
+          const [orgId, documentId, line, content, rawVec] = values as [
+            string,
+            string,
+            number,
+            string,
+            string,
+          ];
+          assertRlsWrite(orgId);
+          const hasDoc = rlsFilter(db.policy_documents).some(
+            (d) => d.org_id === orgId && d.document_id === documentId,
+          );
+          if (!hasDoc) {
+            const err = new Error("foreign key violation on policy_documents") as Error & {
+              code: string;
+            };
+            err.code = "23503";
+            throw err;
+          }
+          const created: PolicyPassageRecord = {
+            org_id: orgId,
+            document_id: documentId,
+            line: Number(line),
+            content,
+            embedding: parsePgVectorLiteral(rawVec),
+            created_at: new Date().toISOString(),
+          };
+          db.policy_passages.push(created);
+          return { rows: [{ ...created } as unknown as R], rowCount: 1 };
+        }
+
+        // search_sales_policy vector search over policy_passages JOIN policy_documents
+        if (
+          upper.includes("FROM PUBLIC.POLICY_PASSAGES P") &&
+          upper.includes("JOIN PUBLIC.POLICY_DOCUMENTS D") &&
+          upper.includes("<=>")
+        ) {
+          const [orgId, rawQueryVec, limitVal = 3] = values as [string, string, number?];
+          const queryVec = parsePgVectorLiteral(rawQueryVec);
+          const visibleDocs = rlsFilter(db.policy_documents).filter((d) => d.org_id === orgId);
+          const docMap = new Map(visibleDocs.map((d) => [d.document_id, d]));
+          const scored = rlsFilter(db.policy_passages)
+            .filter((p) => p.org_id === orgId && docMap.has(p.document_id))
+            .map((p) => {
+              const doc = docMap.get(p.document_id)!;
+              const dist = vectorCosineDistance(p.embedding, queryVec);
+              return {
+                document_id: p.document_id,
+                document: doc.title,
+                line: p.line,
+                text: p.content,
+                similarity: 1 - dist,
+                _dist: dist,
+              };
+            })
+            .sort(
+              (a, b) =>
+                a._dist - b._dist ||
+                a.document_id.localeCompare(b.document_id) ||
+                a.line - b.line,
+            )
+            .slice(0, Number(limitVal ?? 3))
+            .map(({ _dist, ...rest }) => rest);
+          return { rows: scored as unknown as R[], rowCount: scored.length };
+        }
+
+        // Unembedded products lookup for lazy backfill inside find_products
+        if (
+          upper.includes("FROM PUBLIC.PRODUCTS") &&
+          upper.includes("DESCRIPTION_EMBEDDING IS NULL")
+        ) {
+          const [orgId] = values as [string];
+          const rows = rlsFilter(db.products)
+            .filter(
+              (p) =>
+                p.org_id === orgId &&
+                p.description.trim().length > 0 &&
+                p.description_embedding === null,
+            )
+            .map((p) => ({
+              product_id: p.product_id,
+              name: p.name,
+              description: p.description,
+            }));
+          return { rows: rows as unknown as R[], rowCount: rows.length };
+        }
+
+        // UPDATE public.products SET description_embedding = $3::vector WHERE org_id = $1 AND product_id = $2
+        if (
+          upper.startsWith("UPDATE PUBLIC.PRODUCTS") &&
+          upper.includes("SET DESCRIPTION_EMBEDDING")
+        ) {
+          const [orgId, productId, rawVec] = values as [string, string, string];
+          assertRlsWrite(orgId);
+          const prod = rlsFilter(db.products).find(
+            (p) => p.org_id === orgId && p.product_id === productId,
+          );
+          if (!prod) return { rows: [], rowCount: 0 };
+          prod.description_embedding = parsePgVectorLiteral(rawVec);
+          return { rows: [], rowCount: 1 };
+        }
+
+        // find_products vector search over public.products JOIN public.categories
+        if (
+          upper.includes("FROM PUBLIC.PRODUCTS P") &&
+          upper.includes("JOIN PUBLIC.CATEGORIES C") &&
+          upper.includes("DESCRIPTION_EMBEDDING <=>")
+        ) {
+          const [orgId, rawQueryVec, limitVal = 5] = values as [string, string, number?];
+          const queryVec = parsePgVectorLiteral(rawQueryVec);
+          const visibleCategories = rlsFilter(db.categories).filter((c) => c.org_id === orgId);
+          const catMap = new Map(visibleCategories.map((c) => [c.category_id, c]));
+          const scored = rlsFilter(db.products)
+            .filter(
+              (p) =>
+                p.org_id === orgId &&
+                p.description_embedding !== null &&
+                catMap.has(p.category_id),
+            )
+            .map((p) => {
+              const cat = catMap.get(p.category_id)!;
+              const dist = vectorCosineDistance(p.description_embedding!, queryVec);
+              return {
+                product_id: p.product_id,
+                name: p.name,
+                category_name: cat.name,
+                catalog_price: p.catalog_price,
+                description: p.description,
+                similarity: 1 - dist,
+                _dist: dist,
+              };
+            })
+            .sort((a, b) => a._dist - b._dist || a.product_id.localeCompare(b.product_id))
+            .slice(0, Number(limitVal ?? 5))
+            .map(({ _dist, ...rest }) => rest);
+          return { rows: scored as unknown as R[], rowCount: scored.length };
+        }
+
         throw new Error(`Unhandled SQL in RLS test driver (inTx=${inTx}): ${sql.slice(0, 120)}`);
       },
       async end() {
@@ -687,6 +948,7 @@ async function seedCompanyData(
     categoryName: string;
     productId: string;
     productName: string;
+    productDescription: string;
     catalogPrice: number;
     orderId: string;
     orderDate: string;
@@ -728,6 +990,8 @@ async function seedCompanyData(
       category_id: dataset.categoryId,
       name: dataset.productName,
       catalog_price: dataset.catalogPrice,
+      description: dataset.productDescription,
+      description_embedding: null,
     });
     db.orders.push({
       org_id: orgId,
@@ -766,9 +1030,16 @@ async function seedCompanyData(
       [orgId, dataset.categoryId, dataset.categoryName],
     );
     await client.query(
-      `INSERT INTO public.products (org_id, product_id, category_id, name, catalog_price)
-       VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
-      [orgId, dataset.productId, dataset.categoryId, dataset.productName, dataset.catalogPrice],
+      `INSERT INTO public.products (org_id, product_id, category_id, name, catalog_price, description)
+       VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
+      [
+        orgId,
+        dataset.productId,
+        dataset.categoryId,
+        dataset.productName,
+        dataset.catalogPrice,
+        dataset.productDescription,
+      ],
     );
     await client.query(
       `INSERT INTO public.orders (org_id, order_id, customer_id, order_date, status)
@@ -840,9 +1111,11 @@ beforeAll(async () => {
     customerEmail: "buyer@acmecorner.example",
     customerCity: "Seattle",
     categoryId: "CAT-ACME",
-    categoryName: "Packaging",
+    categoryName: "Cold Chain",
     productId: "SKU-ACME-1",
-    productName: "Acme Shipping Box",
+    productName: "Insulated Thermal Liner (20pk)",
+    productDescription:
+      "Insulated cold-chain box liners that keep temperature-sensitive vaccines, biologics, and frozen food cold during transit.",
     catalogPrice: 25.0,
     orderId: "ORD-ACME-001",
     orderDate: "2025-11-10",
@@ -860,6 +1133,8 @@ beforeAll(async () => {
     categoryName: "Enterprise Freight",
     productId: "SKU-ENT-1",
     productName: "Enterprise Pallet Wrap",
+    productDescription:
+      "Heavy-gauge industrial stretch wrap film engineered to stabilize oversized freight pallets on long-haul trucks.",
     catalogPrice: 500.0,
     orderId: "ORD-ENT-001",
     orderDate: "2025-11-12",
@@ -874,9 +1149,11 @@ beforeAll(async () => {
     customerEmail: "orders@gammasupply.example",
     customerCity: "Austin",
     categoryId: "CAT-GAMMA",
-    categoryName: "Office",
+    categoryName: "Breakroom & Pantry",
     productId: "SKU-GAMMA-1",
-    productName: "Gamma Label Pack",
+    productName: "Whole-Bean Espresso (5lb Bag)",
+    productDescription:
+      "Dark-roast whole-bean Arabica espresso coffee roasted for office breakrooms and cafe grinders.",
     catalogPrice: 40.0,
     orderId: "ORD-GAMMA-001",
     orderDate: "2025-11-15",
@@ -913,6 +1190,10 @@ describe("cross-tenant schema and tool-argument guards", () => {
     expect(toolNames).toContain("update_company_settings");
     expect(toolNames).toContain("invite_member");
     expect(toolNames).toContain("remove_member");
+    expect(toolNames).toContain("add_policy_document");
+    expect(toolNames).toContain("search_sales_policy");
+    expect(toolNames).toContain("find_products");
+    expect(toolNames).not.toContain("semantic_search");
     expect(toolNames.some((n) => n.includes("switch"))).toBe(false);
 
     const forbiddenKeys = new Set(["org_id", "orgId", "company_id", "companyId", "user_id", "userId", "tenant_id", "tenantId"]);
@@ -1288,13 +1569,13 @@ describe("Row-Level Security defense-in-depth (planted-bug proofs)", () => {
              FROM pg_class c
              INNER JOIN pg_namespace n ON n.oid = c.relnamespace
              WHERE n.nspname = 'public'
-               AND c.relname IN ('customers', 'categories', 'products', 'orders', 'order_items', 'company_settings')`,
+               AND c.relname IN ('customers', 'categories', 'products', 'orders', 'order_items', 'company_settings', 'policy_documents', 'policy_passages')`,
           );
           return { role: roleRes.rows[0], tables: tablesRes.rows };
         });
 
         expect(result.role?.rolbypassrls).toBe(false);
-        expect(result.tables).toHaveLength(6);
+        expect(result.tables).toHaveLength(8);
         for (const tbl of result.tables) {
           expect(tbl.relrowsecurity, `${binding}.${tbl.relname} RLS enabled`).toBe(true);
           expect(tbl.relforcerowsecurity, `${binding}.${tbl.relname} FORCE RLS`).toBe(true);
@@ -1464,6 +1745,13 @@ describe("company lifecycle, switching refusal, demotion, and immediate revocati
       ["list_company_members", {}],
       ["invite_member", { email: "anyone@acme.example", role: "member" }],
       ["remove_member", { memberEmail: "alice@acme.example" }],
+      [
+        "add_policy_document",
+        {
+          title: "Unauthorized Member Policy",
+          content: "1. Members must never be able to write policy documents.",
+        },
+      ],
     ] as const) {
       const denied = await callTool(charlieInA.accessToken, tool, args, `deny-${tool}`);
       expect(denied.body.result.isError).toBe(true);
@@ -1534,5 +1822,255 @@ describe("company lifecycle, switching refusal, demotion, and immediate revocati
     );
     expect(selfRemove.body.result.isError).toBe(true);
     expect(selfRemove.body.result.content[0].text).toContain("last admin");
+  });
+});
+
+// ============================================================================
+// 6. Step 08: Semantic Policy Search, Version Replacement, Abstention & Product Search Isolation
+// ============================================================================
+
+describe("Step 08 cross-tenant semantic search, policy versioning, abstention, and product search", () => {
+  it("stores company policies, cites document + line, replaces previous versions without duplicates, and isolates shared + enterprise tenants", async () => {
+    // 1. Admin of Company A (shared), Company B (enterprise), and Company C (shared) add distinct policies.
+    const addA1 = await callTool(
+      aliceA.accessToken,
+      "add_policy_document",
+      {
+        title: "Discount Policy",
+        content: [
+          "1. First-time buyers at Acme qualify for at most a 5% introductory discount.",
+          "2. Repeat wholesale orders of 50 or more cases qualify for up to a 10% volume discount.",
+        ].join("\n"),
+      },
+      "pol-a-1",
+    );
+    expect(addA1.body.result.isError).not.toBe(true);
+    expect(addA1.body.result.structuredContent.passageCount).toBe(2);
+    expect(addA1.body.result.structuredContent.replacedPreviousVersion).toBe(false);
+
+    const addB1 = await callTool(
+      bobB.accessToken,
+      "add_policy_document",
+      {
+        title: "Discount Policy",
+        content: [
+          "1. New enterprise retail accounts qualify for up to a 12% onboarding discount.",
+          "2. Annual pallet commitments qualify for up to a 20% volume discount (code OMEGA-SILO-992).",
+          "3. Bonded cold-warehouse charter shipments require VP logistics approval.",
+        ].join("\n"),
+      },
+      "pol-b-1",
+    );
+    expect(addB1.body.result.isError).not.toBe(true);
+    expect(addB1.body.result.structuredContent.passageCount).toBe(3);
+
+    const addC1 = await callTool(
+      carolC.accessToken,
+      "add_policy_document",
+      {
+        title: "Returns Policy",
+        content: [
+          "1. Opened espresso bags and pantry items at Gamma Supply are final sale and non-refundable (code GAMMA-POOL-404).",
+          "2. Unopened office cartons may be returned within 14 days with a 15% restocking fee.",
+        ].join("\n"),
+      },
+      "pol-c-1",
+    );
+    expect(addC1.body.result.isError).not.toBe(true);
+
+    // 2. Same discount question asked by Company A vs Company B returns each company's own cited rule + line.
+    const searchA = await callTool(
+      aliceA.accessToken,
+      "search_sales_policy",
+      { question: "Can I give a 15% discount to a first-time buyer?" },
+      "srch-a-1",
+    );
+    expect(searchA.body.result.isError).not.toBe(true);
+    expect(searchA.body.result.structuredContent.abstained).toBe(false);
+    const passagesA = searchA.body.result.structuredContent.passages as Array<{
+      document: string;
+      line: number;
+      text: string;
+      similarity: number;
+    }>;
+    expect(passagesA.length).toBeGreaterThan(0);
+    expect(passagesA[0].document).toBe("Discount Policy");
+    expect(passagesA[0].line).toBe(1);
+    expect(passagesA[0].text).toContain("5%");
+    expect(JSON.stringify(passagesA)).not.toContain("OMEGA-SILO-992");
+    expect(JSON.stringify(passagesA)).not.toContain("GAMMA-POOL-404");
+
+    const searchB = await callTool(
+      bobB.accessToken,
+      "search_sales_policy",
+      { question: "What discount can a new customer account receive?" },
+      "srch-b-1",
+    );
+    expect(searchB.body.result.structuredContent.abstained).toBe(false);
+    expect(searchB.body.result.structuredContent.passages[0].document).toBe("Discount Policy");
+    expect(searchB.body.result.structuredContent.passages[0].line).toBe(1);
+    expect(searchB.body.result.structuredContent.passages[0].text).toContain("12%");
+
+    // 3. Cross-tenant search: Alice searching for Company C's espresso returns rule or Company B's charter rule
+    //    never sees another company's passage and abstains cleanly!
+    const crossSearchGamma = await callTool(
+      aliceA.accessToken,
+      "search_sales_policy",
+      { question: "Can a buyer return opened espresso coffee bags?" },
+      "srch-cross-c",
+    );
+    expect(crossSearchGamma.body.result.structuredContent.abstained).toBe(true);
+    expect(crossSearchGamma.body.result.structuredContent.passages).toEqual([]);
+    expect(JSON.stringify(crossSearchGamma.body.result)).not.toContain("GAMMA-POOL-404");
+
+    const crossSearchEnt = await callTool(
+      aliceA.accessToken,
+      "search_sales_policy",
+      { question: "Who approves bonded warehouse charter shipments?" },
+      "srch-cross-b",
+    );
+    expect(crossSearchEnt.body.result.structuredContent.abstained).toBe(true);
+    expect(crossSearchEnt.body.result.structuredContent.passages).toEqual([]);
+    expect(JSON.stringify(crossSearchEnt.body.result)).not.toContain("OMEGA-SILO-992");
+
+    // 4. Off-topic question abstains cleanly for every company.
+    const offTopic = await callTool(
+      aliceA.accessToken,
+      "search_sales_policy",
+      { question: "How many paid vacation days do software engineers get each year?" },
+      "srch-off-1",
+    );
+    expect(offTopic.body.result.structuredContent.abstained).toBe(true);
+    expect(offTopic.body.result.structuredContent.passages).toEqual([]);
+    expect(offTopic.body.result.structuredContent.message).toMatch(/do not cover|does not cover/i);
+
+    // 5. Updating an existing document replaces the previous version atomically (no duplicate old rules).
+    const replaceA = await callTool(
+      aliceA.accessToken,
+      "add_policy_document",
+      {
+        title: "Discount Policy",
+        content: [
+          "1. First-time buyers at Acme qualify for at most an 8% introductory discount.",
+          "2. Repeat wholesale orders of 50 or more cases qualify for up to a 10% volume discount.",
+        ].join("\n"),
+      },
+      "pol-a-replace",
+    );
+    expect(replaceA.body.result.isError).not.toBe(true);
+    expect(replaceA.body.result.structuredContent.replacedPreviousVersion).toBe(true);
+    expect(replaceA.body.result.structuredContent.passageCount).toBe(2);
+
+    const afterReplace = await callTool(
+      aliceA.accessToken,
+      "search_sales_policy",
+      { question: "Can I give a discount to a first-time buyer?" },
+      "srch-a-after-replace",
+    );
+    expect(afterReplace.body.result.structuredContent.abstained).toBe(false);
+    const updatedTexts = (
+      afterReplace.body.result.structuredContent.passages as Array<{ text: string }>
+    ).map((p) => p.text);
+    expect(updatedTexts[0]).toContain("8%");
+    expect(updatedTexts.some((t) => t.includes("5%"))).toBe(false);
+  });
+
+  it("finds products by meaning within the caller's company and never leaks products across shared or dedicated tenants", async () => {
+    // Alice (Company A) has cold-chain vaccine thermal liners; Bob (Company B) has pallet stretch wrap; Carol (Company C) has espresso beans.
+    const coldSearchA = await callTool(
+      aliceA.accessToken,
+      "find_products",
+      { query: "something for keeping vaccines cold during shipping" },
+      "prod-a-cold",
+    );
+    expect(coldSearchA.body.result.isError).not.toBe(true);
+    const productsA = coldSearchA.body.result.structuredContent.products as Array<{
+      productId: string;
+      name: string;
+    }>;
+    expect(productsA.length).toBeGreaterThan(0);
+    expect(productsA[0].productId).toBe("SKU-ACME-1");
+    expect(productsA.some((p) => p.productId === "SKU-ENT-1")).toBe(false);
+    expect(productsA.some((p) => p.productId === "SKU-GAMMA-1")).toBe(false);
+
+    // Alice searching for Carol's coffee or Bob's freight pallet wrap never sees their products.
+    const coffeeSearchAsAlice = await callTool(
+      aliceA.accessToken,
+      "find_products",
+      { query: "dark roast whole bean espresso coffee for office breakrooms" },
+      "prod-a-coffee",
+    );
+    expect(coffeeSearchAsAlice.body.result.structuredContent.products).toEqual([]);
+
+    // Carol searching for coffee finds her own SKU-GAMMA-1.
+    const coffeeSearchAsCarol = await callTool(
+      carolC.accessToken,
+      "find_products",
+      { query: "dark roast espresso coffee beans for office breakroom grinder" },
+      "prod-c-coffee",
+    );
+    expect(coffeeSearchAsCarol.body.result.structuredContent.products[0].productId).toBe(
+      "SKU-GAMMA-1",
+    );
+
+    // Passing org_id to search_sales_policy or find_products is rejected by strict Zod 4 schemas.
+    for (const [tool, badArgs] of [
+      ["search_sales_policy", { question: "discounts", org_id: bobB.orgId }],
+      ["find_products", { query: "pallet wrap", org_id: bobB.orgId }],
+      ["add_policy_document", { title: "X", content: "1. Rule", org_id: bobB.orgId }],
+    ] as const) {
+      const bad = await callTool(aliceA.accessToken, tool, badArgs, `bad-org-${tool}`);
+      expect(Boolean(bad.body.error) || Boolean(bad.body.result?.isError)).toBe(true);
+    }
+  });
+
+  it("enforces forced RLS on policy_passages and policy_documents when WHERE org_id is omitted or app.tenant_id is unset", async () => {
+    const ctxA: TenantContext = {
+      orgId: aliceA.orgId,
+      orgName: "Alice's Company",
+      userId: aliceA.userId,
+      email: "alice@acme.example",
+      userName: "Alice",
+      role: "admin",
+      tier: "shared",
+      databaseBinding: "HYPERDRIVE_SHARED",
+      requestId: "rls-passages-1",
+    };
+
+    // Planted bug: query policy_passages with NO WHERE org_id clause inside HYPERDRIVE_SHARED
+    // (where both Company A and Company C store passages).
+    const rows = await forTenant(ctxA, async (client) => {
+      const res = await client.query<{
+        document_id: string;
+        line: number;
+        org_id: string;
+        content: string;
+      }>(
+        `SELECT document_id, line, org_id, content FROM public.policy_passages ORDER BY document_id ASC, line ASC`,
+      );
+      return res.rows;
+    });
+    expect(rows.length).toBe(2);
+    expect(rows.every((r) => r.org_id === aliceA.orgId)).toBe(true);
+    expect(rows.some((r) => r.content.includes("GAMMA-POOL-404"))).toBe(false);
+
+    // Fail-closed: querying policy_passages outside forTenant returns zero rows.
+    const unsetRows = await withHyperdriveClient("HYPERDRIVE_SHARED", async (client) => {
+      const res = await client.query<{ document_id: string; line: number }>(
+        `SELECT document_id, line FROM public.policy_passages`,
+      );
+      return res.rows;
+    });
+    expect(unsetRows).toEqual([]);
+
+    // WITH CHECK: Company A cannot insert a policy_documents row tagged with Company C's org_id.
+    await expect(
+      forTenant(ctxA, async (client) => {
+        await client.query(
+          `INSERT INTO public.policy_documents (org_id, document_id, title, source) VALUES ($1, 'hijack', 'Hijack', 'mcp')`,
+          [carolC.orgId],
+        );
+      }),
+    ).rejects.toMatchObject({ code: "42501" });
   });
 });

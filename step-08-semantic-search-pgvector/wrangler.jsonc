@@ -5,6 +5,10 @@
 	"vars": {
 		"BETTER_AUTH_URL": "https://learn-mcp-step-08.smartydaniazhar234.workers.dev"
 	},
+	"ai": {
+		"binding": "AI",
+		"remote": true
+	},
 	"d1_databases": [
 		{
 			"binding": "AUTH_DB",

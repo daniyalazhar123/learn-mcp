@@ -9,7 +9,9 @@
     "deploy": "wrangler deploy",
     "typecheck": "wrangler types && tsc",
     "db:migrate": "node scripts/migrate.mjs",
-    "db:seed": "node scripts/seed-org.mjs"
+    "db:seed": "node scripts/seed-org.mjs",
+    "embed": "node scripts/embed.mjs",
+    "eval:retrieval": "node scripts/eval-retrieval.mjs"
   },
   "dependencies": {
     "@better-auth/cimd": "1.7.30",

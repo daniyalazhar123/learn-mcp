@@ -1,0 +1,79 @@
+{
+  "model": "@cf/baai/bge-m3",
+  "dimensions": 1024,
+  "threshold": 0.45,
+  "questions": [
+    {
+      "id": "acme-q1",
+      "company": "acme-distributors",
+      "question": "Can I give a 15% introductory discount to a first-time buyer on their opening order?",
+      "expected": { "document": "Discount Policy", "line": 1 }
+    },
+    {
+      "id": "acme-q2",
+      "company": "acme-distributors",
+      "question": "What volume discount applies when a repeat customer orders 60 cases in bulk?",
+      "expected": { "document": "Discount Policy", "line": 2 }
+    },
+    {
+      "id": "acme-q3",
+      "company": "acme-distributors",
+      "question": "Can we return opened breakroom pantry consumables or custom-printed shipping labels for a refund?",
+      "expected": { "document": "Returns Policy", "line": 2 }
+    },
+    {
+      "id": "acme-q4",
+      "company": "acme-distributors",
+      "question": "A delivery arrived with crushed and damaged cartons—how soon must we send carrier photos for a free replacement?",
+      "expected": { "document": "Returns Policy", "line": 3 }
+    },
+    {
+      "id": "acme-q5",
+      "company": "acme-distributors",
+      "question": "What is our PO invoice payment window for approved accounts, and how must unapproved buyers prepay?",
+      "expected": { "document": "Credit Terms", "line": 1 }
+    },
+    {
+      "id": "acme-q6-abstain",
+      "company": "acme-distributors",
+      "question": "How many paid vacation days do warehouse staff accrue in their first year?",
+      "expected": "abstain"
+    },
+    {
+      "id": "mega-q1",
+      "company": "megaretail-enterprise",
+      "question": "What onboarding discount percentage can a brand-new account get during its first 90 days?",
+      "expected": { "document": "Discount Policy", "line": 1 }
+    },
+    {
+      "id": "mega-q2",
+      "company": "megaretail-enterprise",
+      "question": "Can a buyer combine extra rebates or stack promotional discounts on clearance closeout SKUs?",
+      "expected": { "document": "Discount Policy", "line": 3 }
+    },
+    {
+      "id": "mega-q3",
+      "company": "megaretail-enterprise",
+      "question": "Are opened cold-chain vaccine thermal liners eligible to be returned?",
+      "expected": { "document": "Returns Policy", "line": 2 }
+    },
+    {
+      "id": "mega-q4",
+      "company": "megaretail-enterprise",
+      "question": "What is the purchase order invoice payment term and credit limit for EFT or wire transfers?",
+      "expected": { "document": "Credit Terms", "line": 1 }
+    },
+    {
+      "id": "mega-q5",
+      "company": "megaretail-enterprise",
+      "question": "What monthly late interest charge applies to overdue invoices more than 30 days past due?",
+      "expected": { "document": "Credit Terms", "line": 2 }
+    },
+    {
+      "id": "mega-q6-abstain",
+      "company": "megaretail-enterprise",
+      "question": "What is the guest Wi-Fi password for the corporate conference room?",
+      "expected": "abstain"
+    }
+  ]
+}

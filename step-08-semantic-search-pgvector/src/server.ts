@@ -6,6 +6,17 @@
 import { env } from "cloudflare:workers";
 import { Client } from "pg";
 import { z } from "zod";
+import {
+  embedText,
+  embedTexts,
+  formatPgVector,
+  MAX_POLICY_PASSAGES_PER_DOCUMENT,
+  POLICY_SIMILARITY_THRESHOLD,
+  PRODUCT_SIMILARITY_THRESHOLD,
+  slugifyDocumentTitle,
+  splitPolicyPassages,
+  type AiRunBinding,
+} from "./embeddings";
 
 // ============================================================================
 // 1. Tenant Module: Context, Helpers, Envelope, and Tier-Agnostic Router
@@ -125,6 +136,8 @@ interface TenantWorkerEnv {
   SETTINGS_KV: KVNamespace;
   HYPERDRIVE_SHARED: Hyperdrive;
   HYPERDRIVE_ENTERPRISE: Hyperdrive;
+  AI?: AiRunBinding;
+  USE_TEST_EMBEDDER?: string;
   BETTER_AUTH_URL?: string;
 }
 
@@ -2478,79 +2491,438 @@ export function buildServer(ctx: TenantContext): McpServer {
     },
   );
 
-  // Step 08: Semantic search with pgvector
-  function buildTestEmbedding(text: string): number[] {
-    const vec = new Array<number>(1024).fill(0);
-    const words = text.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
-    for (const word of words) {
-      let h = 2166136261;
-      for (let i = 0; i < word.length; i++) { h ^= word.charCodeAt(i); h = Math.imul(h, 16777619); }
-      const ix = Math.abs(h) % 1024;
-      vec[ix] += 1;
-      vec[(ix + 1) % 1024] += 0.25;
-    }
-    const norm = Math.sqrt(vec.reduce((s, v) => s + v * v, 0)) || 1;
-    return vec.map((v) => v / norm);
-  }
-  function formatVector(vec: number[]): string {
-    return `[${vec.map((v) => v.toFixed(6)).join(",")}]`;
-  }
-  server.registerTool("add_policy_document",
-    {
-      title: "Add a policy document",
-      description: "Adds a policy document for the signed-in user's company and stores its passages with embeddings for semantic search. Private to the caller's company via RLS.",
-      inputSchema: z.object({
-        title: z.string().trim().min(1).max(200).describe("Title of the policy document."),
-        content: z.string().trim().min(1).max(20000).describe("Full text of the document. Split into passages by blank lines."),
-      }).strict(),
-      outputSchema: z.object({ organizationName: z.string(), documentId: z.string(), title: z.string(), passageCount: z.number().int() }),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
-    },
-    async ({ title, content }) => {
-      try {
-        const result = await forTenant(ctx, async (client) => {
-          const doc = await client.query(`INSERT INTO policy_documents (org_id, title, source) VALUES ($1, $2, 'manual') RETURNING id`, [ctx.orgId, title]);
-          const documentId = doc.rows[0].id as string;
-          const passages = content.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-          let ix = 0;
-          for (const passage of passages) {
-            const emb = formatVector(buildTestEmbedding(passage));
-            await client.query(`INSERT INTO policy_passages (org_id, document_id, chunk_index, content, embedding) VALUES ($1, $2, $3, $4, $5::vector)`, [ctx.orgId, documentId, ix, passage, emb]);
-            ix++;
-          }
-          return { documentId, passageCount: ix };
-        });
-        return { content: [{ type: "text", text: `Added policy document "${title}" with ${result.passageCount} passages to ${ctx.orgName}.` }], structuredContent: { organizationName: ctx.orgName, documentId: result.documentId, title, passageCount: result.passageCount } };
-      } catch (err) {
-        return { isError: true, content: [{ type: "text", text: `Failed to add policy document: ${err instanceof Error ? err.message : String(err)}` }] };
-      }
-    },
-  );
-  server.registerTool("semantic_search",
-    {
-      title: "Semantic search policy documents",
-      description: "Searches the signed-in user's company policy passages by meaning, not exact keywords. Returns the most similar passages with similarity scores. Private to the caller's company via RLS.",
-      inputSchema: z.object({
-        query: z.string().trim().min(1).max(500).describe("Natural-language search query, e.g. 'winter clothing return policy'."),
-        limit: z.number().int().min(1).max(10).default(5).describe("Maximum passages to return (1 to 10; default 5)."),
-      }).strict(),
-      outputSchema: z.object({ organizationName: z.string(), query: z.string(), results: z.array(z.object({ documentTitle: z.string(), passage: z.string(), similarity: z.number() })) }),
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
-    },
-    async ({ query, limit }) => {
-      try {
-        const results = await forTenant(ctx, async (client) => {
-          const emb = formatVector(buildTestEmbedding(query));
-          const res = await client.query(`SELECT d.title AS "documentTitle", p.content AS passage, 1 - (p.embedding <=> $2::vector) AS similarity FROM policy_passages p JOIN policy_documents d ON d.id = p.document_id WHERE p.org_id = $1 AND p.embedding IS NOT NULL ORDER BY p.embedding <=> $2::vector ASC LIMIT $3`, [ctx.orgId, emb, limit]);
-          return res.rows as { documentTitle: string; passage: string; similarity: number }[];
-        });
-        const text = results.length ? results.map((r, i) => `${i + 1}. [${r.documentTitle}] (similarity ${Number(r.similarity).toFixed(3)})\n${r.passage}`).join("\n\n") : "No matching policy passages found.";
-        return { content: [{ type: "text", text }], structuredContent: { organizationName: ctx.orgName, query, results } };
-      } catch (err) {
-        return { isError: true, content: [{ type: "text", text: `Semantic search failed: ${err instanceof Error ? err.message : String(err)}` }] };
-      }
-    },
+  // --------------------------------------------------------------------------
+  // Step 08: Search by Meaning with pgvector (Workers AI bge-m3 + Forced RLS)
+  // --------------------------------------------------------------------------
+
+  server.registerTool(
+    "add_policy_document",
+    {
+      title: "Add or replace a company policy document (admin only)",
+      description:
+        "Splits a sales policy document into one passage per rule, embeds each rule with Workers AI (@cf/baai/bge-m3, 1,024 dimensions), and stores it for the signed-in company under forced Row-Level Security. Admin-only (members receive 403 Forbidden). Re-adding a document with the same title atomically replaces the previous version and its passages in one transaction.",
+      inputSchema: z
+        .object({
+          title: z
+            .string()
+            .trim()
+            .min(1)
+            .max(160)
+            .describe("Policy document title, e.g. 'Discount Policy', 'Returns Policy', or 'Credit Terms'."),
+          content: z
+            .string()
+            .trim()
+            .min(1)
+            .max(12000)
+            .describe(
+              "Policy rules text, written with one rule per line (up to 50 rules). Markdown '#' headings and blank lines are skipped.",
+            ),
+        })
+        .strict(),
+      outputSchema: z.object({
+        organizationName: z.string(),
+        documentId: z.string(),
+        title: z.string(),
+        passageCount: z.number().int(),
+        replacedPreviousVersion: z.boolean(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ title, content }) => {
+      if (!isCompanyAdmin(ctx.role)) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `403 Forbidden: only company admins can add or update policy documents. Your current role in ${ctx.orgName} is "${ctx.role}".`,
+            },
+          ],
+        };
+      }
+
+      let documentId: string;
+      try {
+        documentId = slugifyDocumentTitle(title);
+      } catch (err) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: err instanceof Error ? err.message : "Invalid policy document title.",
+            },
+          ],
+        };
+      }
+
+      const passages = splitPolicyPassages(content);
+      if (passages.length === 0) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "Policy document contains no rule passages. Provide at least one non-empty rule line.",
+            },
+          ],
+        };
+      }
+      if (passages.length > MAX_POLICY_PASSAGES_PER_DOCUMENT) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `Policy document has ${passages.length} rules, exceeding the maximum of ${MAX_POLICY_PASSAGES_PER_DOCUMENT} rules per document. Split it into smaller topic documents.`,
+            },
+          ],
+        };
+      }
+
+      try {
+        const vectors = await embedTexts(
+          passages.map((p) => p.content),
+          getWorkerEnv(),
+        );
+
+        const result = await forTenant(ctx, async (client) => {
+          const existing = await client.query<{ document_id: string }>(
+            `SELECT document_id
+             FROM public.policy_documents
+             WHERE org_id = $1 AND document_id = $2`,
+            [ctx.orgId, documentId],
+          );
+          const replacedPreviousVersion = existing.rows.length > 0;
+
+          await client.query(
+            `INSERT INTO public.policy_documents (org_id, document_id, title, source, updated_at)
+             VALUES ($1, $2, $3, $4, now())
+             ON CONFLICT (org_id, document_id)
+             DO UPDATE SET title = EXCLUDED.title, source = EXCLUDED.source, updated_at = now()`,
+            [ctx.orgId, documentId, title, "mcp"],
+          );
+
+          await client.query(
+            `DELETE FROM public.policy_passages
+             WHERE org_id = $1 AND document_id = $2`,
+            [ctx.orgId, documentId],
+          );
+
+          for (let i = 0; i < passages.length; i++) {
+            const passage = passages[i];
+            const vecLiteral = formatPgVector(vectors[i]);
+            await client.query(
+              `INSERT INTO public.policy_passages (org_id, document_id, line, content, embedding)
+               VALUES ($1, $2, $3, $4, $5::vector)`,
+              [ctx.orgId, documentId, passage.line, passage.content, vecLiteral],
+            );
+          }
+
+          return { replacedPreviousVersion };
+        });
+
+        const actionWord = result.replacedPreviousVersion ? "Replaced" : "Added";
+        return {
+          content: [
+            {
+              type: "text",
+              text: `${actionWord} policy document "${title}" (${documentId}) with ${passages.length} rule passage(s) for ${ctx.orgName}.`,
+            },
+          ],
+          structuredContent: {
+            organizationName: ctx.orgName,
+            documentId,
+            title,
+            passageCount: passages.length,
+            replacedPreviousVersion: result.replacedPreviousVersion,
+          },
+        };
+      } catch (err) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `Could not store policy document: ${err instanceof Error ? err.message : String(err)}`,
+            },
+          ],
+        };
+      }
+    },
   );
+
+  server.registerTool(
+    "search_sales_policy",
+    {
+      title: "Search company sales policies with citations",
+      description:
+        "Searches the signed-in company's sales policy passages by meaning (discounts, returns, credit terms, and uploaded company rules). Returns up to three passages with their exact document title, 1-based line number, and similarity score — always cite the document and line in your answer. When nothing meets the similarity threshold, returns abstained: true — tell the user plainly that the company's policies do not cover the question rather than guessing.",
+      inputSchema: z
+        .object({
+          question: z
+            .string()
+            .trim()
+            .min(1)
+            .max(500)
+            .describe("Policy question in natural language, e.g. 'can I give a 15% discount to a new customer?'."),
+        })
+        .strict(),
+      outputSchema: z.object({
+        organizationName: z.string(),
+        question: z.string(),
+        abstained: z.boolean(),
+        threshold: z.number(),
+        message: z.string(),
+        passages: z.array(
+          z.object({
+            documentId: z.string(),
+            document: z.string(),
+            line: z.number().int(),
+            text: z.string(),
+            similarity: z.number(),
+          }),
+        ),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ question }) => {
+      try {
+        const queryVector = formatPgVector(await embedText(question, getWorkerEnv()));
+
+        const rows = await forTenant(ctx, async (client) => {
+          const res = await client.query<{
+            document_id: string;
+            document: string;
+            line: number;
+            text: string;
+            similarity: number | string;
+          }>(
+            `SELECT
+               d.document_id,
+               d.title AS document,
+               p.line,
+               p.content AS text,
+               1 - (p.embedding <=> $2::vector) AS similarity
+             FROM public.policy_passages p
+             INNER JOIN public.policy_documents d
+               ON d.org_id = p.org_id AND d.document_id = p.document_id
+             WHERE p.org_id = $1
+               AND p.embedding IS NOT NULL
+             ORDER BY p.embedding <=> $2::vector ASC, p.document_id ASC, p.line ASC
+             LIMIT $3`,
+            [ctx.orgId, queryVector, 3],
+          );
+          return res.rows;
+        });
+
+        const passages = rows
+          .map((row) => ({
+            documentId: row.document_id,
+            document: row.document,
+            line: Number(row.line),
+            text: row.text,
+            similarity: Math.round(Number(row.similarity) * 10000) / 10000,
+          }))
+          .filter((row) => row.similarity >= POLICY_SIMILARITY_THRESHOLD);
+
+        if (passages.length === 0) {
+          const message =
+            `No policy passage for ${ctx.orgName} met the similarity threshold (${POLICY_SIMILARITY_THRESHOLD}). ` +
+            "State clearly that the company's policies do not cover this question and suggest checking with a manager — do not guess.";
+          return {
+            content: [{ type: "text", text: message }],
+            structuredContent: {
+              organizationName: ctx.orgName,
+              question,
+              abstained: true,
+              threshold: POLICY_SIMILARITY_THRESHOLD,
+              message,
+              passages: [],
+            },
+          };
+        }
+
+        const formatted = passages
+          .map(
+            (p, idx) =>
+              `${idx + 1}. [${p.document}, line ${p.line}] (similarity ${p.similarity.toFixed(3)}): ${p.text}`,
+          )
+          .join("\n");
+        const message = `Found ${passages.length} matching policy passage(s) for ${ctx.orgName}. Cite the document and line number when answering:\n${formatted}`;
+
+        return {
+          content: [{ type: "text", text: message }],
+          structuredContent: {
+            organizationName: ctx.orgName,
+            question,
+            abstained: false,
+            threshold: POLICY_SIMILARITY_THRESHOLD,
+            message,
+            passages,
+          },
+        };
+      } catch (err) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `Policy search failed: ${err instanceof Error ? err.message : String(err)}`,
+            },
+          ],
+        };
+      }
+    },
+  );
+
+  server.registerTool(
+    "find_products",
+    {
+      title: "Find catalog products by meaning",
+      description:
+        "Searches the signed-in company's product catalog by meaning using pgvector embeddings over product descriptions (for example, 'something for keeping vaccines cold during shipping'). Cite the returned product SKU, name, and description in your reply.",
+      inputSchema: z
+        .object({
+          query: z
+            .string()
+            .trim()
+            .min(1)
+            .max(500)
+            .describe("Natural-language description of what the buyer needs, e.g. 'something for keeping vaccines cold'."),
+          limit: z
+            .number()
+            .int()
+            .min(1)
+            .max(10)
+            .default(5)
+            .describe("Maximum number of matching products to return (1 to 10; default 5)."),
+        })
+        .strict(),
+      outputSchema: z.object({
+        organizationName: z.string(),
+        query: z.string(),
+        threshold: z.number(),
+        products: z.array(
+          z.object({
+            productId: z.string(),
+            name: z.string(),
+            categoryName: z.string(),
+            catalogPrice: z.number(),
+            description: z.string(),
+            similarity: z.number(),
+          }),
+        ),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ query, limit }) => {
+      try {
+        const workerEnv = getWorkerEnv();
+        const queryVector = formatPgVector(await embedText(query, workerEnv));
+
+        const rows = await forTenant(ctx, async (client) => {
+          const unembedded = await client.query<{
+            product_id: string;
+            name: string;
+            description: string;
+          }>(
+            `SELECT product_id, name, description
+             FROM public.products
+             WHERE org_id = $1
+               AND description_embedding IS NULL
+               AND length(trim(description)) > 0
+             ORDER BY product_id ASC`,
+            [ctx.orgId],
+          );
+
+          if (unembedded.rows.length > 0) {
+            const vectors = await embedTexts(
+              unembedded.rows.map((r) => `${r.name}. ${r.description}`),
+              workerEnv,
+            );
+            for (let i = 0; i < unembedded.rows.length; i++) {
+              await client.query(
+                `UPDATE public.products
+                 SET description_embedding = $3::vector
+                 WHERE org_id = $1 AND product_id = $2`,
+                [ctx.orgId, unembedded.rows[i].product_id, formatPgVector(vectors[i])],
+              );
+            }
+          }
+
+          const res = await client.query<{
+            product_id: string;
+            name: string;
+            category_name: string;
+            catalog_price: number | string;
+            description: string;
+            similarity: number | string;
+          }>(
+            `SELECT
+               p.product_id,
+               p.name,
+               c.name AS category_name,
+               p.catalog_price,
+               p.description,
+               1 - (p.description_embedding <=> $2::vector) AS similarity
+             FROM public.products p
+             INNER JOIN public.categories c
+               ON c.org_id = p.org_id AND c.category_id = p.category_id
+             WHERE p.org_id = $1
+               AND p.description_embedding IS NOT NULL
+             ORDER BY p.description_embedding <=> $2::vector ASC, p.product_id ASC
+             LIMIT $3`,
+            [ctx.orgId, queryVector, limit],
+          );
+          return res.rows;
+        });
+
+        const products = rows
+          .map((row) => ({
+            productId: row.product_id,
+            name: row.name,
+            categoryName: row.category_name,
+            catalogPrice: Math.round(Number(row.catalog_price) * 100) / 100,
+            description: row.description,
+            similarity: Math.round(Number(row.similarity) * 10000) / 10000,
+          }))
+          .filter((row) => row.similarity >= PRODUCT_SIMILARITY_THRESHOLD);
+
+        const text =
+          products.length === 0
+            ? `No catalog products in ${ctx.orgName} matched "${query}" above similarity threshold ${PRODUCT_SIMILARITY_THRESHOLD}.`
+            : `Found ${products.length} matching product(s) in ${ctx.orgName}:\n` +
+              products
+                .map(
+                  (p, i) =>
+                    `${i + 1}. ${p.productId} — ${p.name} (${p.categoryName}, $${p.catalogPrice.toFixed(2)}, similarity ${p.similarity.toFixed(3)}): ${p.description}`,
+                )
+                .join("\n");
+
+        return {
+          content: [{ type: "text", text }],
+          structuredContent: {
+            organizationName: ctx.orgName,
+            query,
+            threshold: PRODUCT_SIMILARITY_THRESHOLD,
+            products,
+          },
+        };
+      } catch (err) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `Product search failed: ${err instanceof Error ? err.message : String(err)}`,
+            },
+          ],
+        };
+      }
+    },
+  );
+
   // --------------------------------------------------------------------------
   // Tenant-Scoped MCP Resources & Prompts (all scoped via TenantContext)
   // --------------------------------------------------------------------------

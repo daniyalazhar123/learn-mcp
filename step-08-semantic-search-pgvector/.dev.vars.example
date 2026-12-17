@@ -1,5 +1,5 @@
 # Copy this file to .dev.vars (which is git-ignored) for local development.
-# Never commit .dev.vars, real secrets, or Neon connection strings.
+# Never commit .dev.vars, real secrets, API tokens, or Neon connection strings.
 #
 # Generate BETTER_AUTH_SECRET with:
 #   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
@@ -11,7 +11,7 @@ BETTER_AUTH_URL=http://localhost:8787
 CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_SHARED=postgresql://stockroom_connector:replace-with-password@ep-shared.region.aws.neon.tech/neondb?sslmode=require
 CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ENTERPRISE=postgresql://stockroom_connector:replace-with-password@ep-enterprise.region.aws.neon.tech/neondb?sslmode=require
 
-# Owner connection strings used ONLY by migration and seed scripts (`npm run db:migrate`, `npm run db:seed`).
+# Owner connection strings used ONLY by migration, seed, and embed scripts (`npm run db:migrate`, `npm run db:seed`, `npm run embed`).
 # The Worker itself NEVER reads these variables.
 SHARED_OWNER_DATABASE_URL=postgresql://neondb_owner:replace-with-password@ep-shared.region.aws.neon.tech/neondb?sslmode=require
 ENTERPRISE_OWNER_DATABASE_URL=postgresql://neondb_owner:replace-with-password@ep-enterprise.region.aws.neon.tech/neondb?sslmode=require
@@ -19,3 +19,8 @@ ENTERPRISE_OWNER_DATABASE_URL=postgresql://neondb_owner:replace-with-password@ep
 # Optional password applied to the `stockroom_connector` role by `npm run db:migrate`
 # so no role password is ever hardcoded in committed SQL migrations.
 CONNECTOR_ROLE_PASSWORD=replace-with-strong-connector-role-password
+
+# Workers AI credentials used ONLY by local CLI scripts (`npm run embed`, `npm run eval:retrieval -- --live`).
+# Named WORKERS_AI_API_TOKEN (NOT CLOUDFLARE_API_TOKEN) so Wrangler does not pick it up for deploys.
+CLOUDFLARE_ACCOUNT_ID=replace-with-your-cloudflare-account-id
+WORKERS_AI_API_TOKEN=replace-with-workers-ai-read-run-token
