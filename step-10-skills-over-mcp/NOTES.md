@@ -1,4 +1,4 @@
-L# Step 10: Skills over MCP — NOTES
+ Step 10: Skills over MCP — NOTES
 
 Live MCP URL: https://learn-mcp-step-10.smartydaniazhar234.workers.dev/mcp
 Version ID: 92dbea1d-d02a-4a59-abf6-6da833fc3aa4

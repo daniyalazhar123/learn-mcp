@@ -1,0 +1,60 @@
+{
+	"name": "learn-mcp-step-11",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-17",
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-11.smartydaniazhar234.workers.dev"
+	},
+	"d1_databases": [
+		{
+			"binding": "AUTH_DB",
+			"database_name": "learn-mcp-step-11-auth",
+			"database_id": "bcf5598d-c2b8-4040-86c3-1ec8ef71951c",
+			"migrations_dir": "migrations"
+		}
+	],
+	"kv_namespaces": [
+		{
+			"binding": "SETTINGS_KV",
+			"id": "936b5babe6594d7fb85cf969c2afb718"
+		}
+	],
+	// Step 11 Hyperdrive configs (query caching disabled, user stockroom_connector).
+	// - HYPERDRIVE_SHARED uses a fresh Step 11 config (learn-mcp-step-11-shared -> Neon step-09-shared).
+	// - HYPERDRIVE_ENTERPRISE reuses Step 10's config (learn-mcp-step-10-enterprise -> Neon step-09-enterprise)
+	//   because the Cloudflare account reached its 10-Hyperdrive limit [code: 2019] and points to the same branch.
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE_SHARED",
+			"id": "1c23b81eee614973bce06a5b61f37e96"
+		},
+		{
+			"binding": "HYPERDRIVE_ENTERPRISE",
+			"id": "78bf206f15344c1d93a9fdb684cbc5f3"
+		}
+	],
+	// Step 11 SQLite-backed Durable Object for strongly consistent per-user state
+	// (draft orders, exact 20/min write rate limit, and 24-hour stale-draft alarm).
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "USER_STATE",
+				"class_name": "UserState"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": ["UserState"]
+		}
+	],
+	// Bundle versioned SKILL.md files as plain text at build time (zero runtime filesystem reads).
+	"rules": [
+		{
+			"type": "Text",
+			"globs": ["**/*.md"],
+			"fallthrough": true
+		}
+	]
+}

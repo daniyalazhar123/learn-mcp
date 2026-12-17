@@ -1,6 +1,6 @@
 # Step 07: Multi-Tenant MCP Servers and Databases
 
--  **Live `/mcp` URL:** https://learn-mcp-step-07.smartydaniazhar234.workers.dev/mcp*
+-  Live `/mcp` URL: https://learn-mcp-step-07.smartydaniazhar234.workers.dev/mcp
 - 
 
 ## Done when

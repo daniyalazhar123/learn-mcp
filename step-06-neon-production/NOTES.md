@@ -4,7 +4,7 @@
 
 - **Live `/mcp` URL:** https://learn-mcp-step-06.smartydaniazhar234.workers.dev/mcp
 
-116 lines hidden
+
 Because current_setting('app.tenant_id', true) returns NULL when unset, any query outside forTenant(ctx, fn) fails closed (reads 0 rows, rejects writes with SQLSTATE 42501). Using is_local = true in set_config('app.tenant_id', $1, true) guarantees Postgres clears app.tenant_id automatically on COMMIT/ROLLBACK before Hyperdrive reuses the pooled connection.
 
 Planted Bugs: Which Check Catches Which Bug (Book Lesson 19.12)
