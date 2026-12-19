@@ -1,0 +1,93 @@
+{
+	"name": "learn-mcp-step-13",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-18",
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-13.smartyasmat234.workers.dev"
+	},
+	"d1_databases": [
+		{
+			"binding": "AUTH_DB",
+			"database_name": "learn-mcp-step-13-auth",
+			"database_id": "9e7abacc-14b1-44d7-b1f9-36b460dc55b2",
+			"migrations_dir": "migrations"
+		}
+	],
+	"kv_namespaces": [
+		{
+			"binding": "SETTINGS_KV",
+			"id": "14818cb929fc49e2aedc730d0249701e"
+		}
+	],
+	// Step 13 Hyperdrive configs (query caching disabled, user stockroom_connector).
+	// - HYPERDRIVE_SHARED -> Neon step-13 shared branch, config learn-mcp-step-13-shared.
+	// - HYPERDRIVE_ENTERPRISE -> Neon step-13 enterprise branch, config learn-mcp-step-13-enterprise.
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE_SHARED",
+			"id": "31f1bbd0271e4f018cc9a7d231127b38"
+		},
+		{
+			"binding": "HYPERDRIVE_ENTERPRISE",
+			"id": "b1b9a0aaf1ee4400a0f91b7ff98ef03a"
+		}
+	],
+	// Step 13 Queues: background bulk order imports. Delivery is at-least-once, so the
+	// consumer's writes are idempotent; messages that exhaust their retries land in the DLQ.
+	"queues": {
+		"producers": [
+			{
+				"queue": "learn-mcp-step-13-order-imports",
+				"binding": "ORDER_IMPORTS"
+			}
+		],
+		"consumers": [
+			{
+				"queue": "learn-mcp-step-13-order-imports",
+				"max_batch_size": 10,
+				"max_retries": 3,
+				"dead_letter_queue": "learn-mcp-step-13-order-imports-dlq"
+			},
+			{
+				"queue": "learn-mcp-step-13-order-imports-dlq"
+			}
+		]
+	},
+	// Step 13 durable year-end sales reports: ordered steps, per-step retries,
+	// a 24-hour approval wait, and a status the model can check.
+	"workflows": [
+		{
+			"name": "learn-mcp-step-13-sales-report",
+			"binding": "SALES_REPORT_WORKFLOW",
+			"class_name": "SalesReportWorkflow"
+		}
+	],
+	// Step 11 SQLite-backed Durable Object for strongly consistent per-user state
+	// (draft orders, exact 20/min write rate limit, and 24-hour stale-draft alarm).
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "USER_STATE",
+				"class_name": "UserState"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": [
+				"UserState"
+			]
+		}
+	],
+	// Bundle versioned SKILL.md files as plain text at build time (zero runtime filesystem reads).
+	"rules": [
+		{
+			"type": "Text",
+			"globs": [
+				"**/*.md"
+			],
+			"fallthrough": true
+		}
+	]
+}
