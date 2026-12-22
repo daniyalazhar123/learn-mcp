@@ -1,0 +1,108 @@
+﻿{
+	"name": "learn-mcp-step-15",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-21",
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-15.smartyasmat234.workers.dev"
+	},
+	"d1_databases": [
+		{
+			"binding": "AUTH_DB",
+			"database_name": "learn-mcp-step-15-auth",
+			"database_id": "44e64614-dd2c-420e-a379-fdc54e07f484",
+			"migrations_dir": "migrations"
+		}
+	],
+	"kv_namespaces": [
+		{
+			"binding": "SETTINGS_KV",
+			"id": "d26072d07fb24efdb27c938ecbc3ff30"
+		}
+	],
+	// Step 15 Hyperdrive configs (query caching disabled, user stockroom_connector).
+	// - HYPERDRIVE_SHARED -> Neon step-15-shared branch, config learn-mcp-step-15-shared.
+	// - HYPERDRIVE_ENTERPRISE -> Neon step-15-enterprise branch, config learn-mcp-step-15-enterprise.
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE_SHARED",
+			"id": "967ae18838694709bd5bc0a726d3cef0"
+		},
+		{
+			"binding": "HYPERDRIVE_ENTERPRISE",
+			"id": "e900a9e4198d4989b7cc052f31cf772a"
+		}
+	],
+	// Step 12/14 Queues: background bulk order imports. Delivery is at-least-once,
+	// so the consumer's writes are idempotent; exhausted messages land in the DLQ.
+	// Step 15 adds the events Queue: outbox rows are published here after commit
+	// and fanned out to subscribed company members' UserState Durable Objects.
+	"queues": {
+		"producers": [
+			{
+				"queue": "learn-mcp-step-15-order-imports",
+				"binding": "ORDER_IMPORTS"
+			},
+			{
+				"queue": "learn-mcp-step-15-events",
+				"binding": "EVENT_DELIVERY"
+			}
+		],
+		"consumers": [
+			{
+				"queue": "learn-mcp-step-15-order-imports",
+				"max_batch_size": 10,
+				"max_retries": 3,
+				"dead_letter_queue": "learn-mcp-step-15-order-imports-dlq"
+			},
+			{
+				"queue": "learn-mcp-step-15-order-imports-dlq"
+			},
+			{
+				"queue": "learn-mcp-step-15-events",
+				"max_batch_size": 10,
+				"max_retries": 3,
+				"dead_letter_queue": "learn-mcp-step-15-events-dlq"
+			},
+			{
+				"queue": "learn-mcp-step-15-events-dlq"
+			}
+		]
+	},
+	// Step 14 durable sales reports: ordered steps, per-step retries,
+	// a 24-hour approval wait, and a status the model can check.
+	"workflows": [
+		{
+			"name": "learn-mcp-step-15-sales-report",
+			"binding": "SALES_REPORT_WORKFLOW",
+			"class_name": "SalesReportWorkflow"
+		}
+	],
+	// Step 11 SQLite-backed Durable Object for strongly consistent per-user state
+	// (draft orders, exact 20/min write rate limit, and 24-hour stale-draft alarm).
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "USER_STATE",
+				"class_name": "UserState"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": [
+				"UserState"
+			]
+		}
+	],
+	// Bundle versioned SKILL.md files as plain text at build time (zero runtime filesystem reads).
+	"rules": [
+		{
+			"type": "Text",
+			"globs": [
+				"**/*.md"
+			],
+			"fallthrough": true
+		}
+	]
+}
