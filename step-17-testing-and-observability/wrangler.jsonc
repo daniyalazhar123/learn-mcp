@@ -1,0 +1,124 @@
+{
+	"name": "learn-mcp-step-17",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-24",
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-17.daniyalazhar.workers.dev"
+	},
+	// Step 17: persist structured logs and traces in Cloudflare Workers Observability.
+	"observability": {
+		"enabled": true,
+		"head_sampling_rate": 1,
+		"logs": {
+			"enabled": true,
+			"head_sampling_rate": 1,
+			"invocation_logs": true,
+			"persist": true
+		},
+		"traces": {
+			"enabled": true,
+			"head_sampling_rate": 1,
+			"persist": true
+		}
+	},
+	"d1_databases": [
+		{
+			"binding": "AUTH_DB",
+			"database_name": "learn-mcp-step-17-auth",
+			"database_id": "5a7979ca-64a5-400f-88d6-baff2b1a07d8",
+			"migrations_dir": "migrations"
+		}
+	],
+	"kv_namespaces": [
+		{
+			"binding": "SETTINGS_KV",
+			"id": "a1ca4818ea384382be4c266d2ffca692"
+		}
+	],
+	// Step 15 Hyperdrive configs (query caching disabled, user stockroom_connector).
+	// - HYPERDRIVE_SHARED -> Neon step-17-shared branch, config learn-mcp-step-17-shared.
+	// - HYPERDRIVE_ENTERPRISE -> Neon step-17-enterprise branch, config learn-mcp-step-17-enterprise.
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE_SHARED",
+			"id": "a9102541f0464a2488d23e460c0a8173"
+		},
+		{
+			"binding": "HYPERDRIVE_ENTERPRISE",
+			"id": "f220e715a5d743b5965aa0ba608498cc"
+		}
+	],
+	// Step 12/14 Queues: background bulk order imports. Delivery is at-least-once,
+	// so the consumer's writes are idempotent; exhausted messages land in the DLQ.
+	// Step 15 adds the events Queue: outbox rows are published here after commit
+	// and fanned out to subscribed company members' UserState Durable Objects.
+	"queues": {
+		"producers": [
+			{
+				"queue": "learn-mcp-step-17-order-imports",
+				"binding": "ORDER_IMPORTS"
+			},
+			{
+				"queue": "learn-mcp-step-17-events",
+				"binding": "EVENT_DELIVERY"
+			}
+		],
+		"consumers": [
+			{
+				"queue": "learn-mcp-step-17-order-imports",
+				"max_batch_size": 10,
+				"max_retries": 3,
+				"dead_letter_queue": "learn-mcp-step-17-order-imports-dlq"
+			},
+			{
+				"queue": "learn-mcp-step-17-order-imports-dlq"
+			},
+			{
+				"queue": "learn-mcp-step-17-events",
+				"max_batch_size": 10,
+				"max_retries": 3,
+				"dead_letter_queue": "learn-mcp-step-17-events-dlq"
+			},
+			{
+				"queue": "learn-mcp-step-17-events-dlq"
+			}
+		]
+	},
+	// Step 14 durable sales reports: ordered steps, per-step retries,
+	// a 24-hour approval wait, and a status the model can check.
+	"workflows": [
+		{
+			"name": "learn-mcp-step-17-sales-report",
+			"binding": "SALES_REPORT_WORKFLOW",
+			"class_name": "SalesReportWorkflow"
+		}
+	],
+	// Step 11 SQLite-backed Durable Object for strongly consistent per-user state
+	// (draft orders, exact 20/min write rate limit, and 24-hour stale-draft alarm).
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "USER_STATE",
+				"class_name": "UserState"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": [
+				"UserState"
+			]
+		}
+	],
+	// Bundle versioned SKILL.md files as plain text at build time (zero runtime filesystem reads).
+	"rules": [
+		{
+			"type": "Text",
+			"globs": [
+				"**/*.md"
+			],
+			"fallthrough": true
+		}
+	]
+}

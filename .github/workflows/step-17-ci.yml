@@ -1,0 +1,29 @@
+name: Step 17 CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  step-17:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: step-17-testing-and-observability
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: step-17-testing-and-observability/package-lock.json
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Run tests
+        run: npm test
+      - name: Run cross-tenant isolation suite
+        run: node node_modules/vitest/vitest.mjs run test/tenancy/isolation.test.ts
+      - name: Architecture check
+        run: bash scripts/check-architecture.sh
