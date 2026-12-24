@@ -15,6 +15,8 @@ Worker version ID: `f3ad9269-d828-415f-8bfe-e23fd43bfe68`
 
 Local run of `npm test`: **84 passed, 1 skipped**.
 
+CI run on GitHub Actions (`step-17-ci`, run 1): **Success, 46s**, 9 test files, 84 passed, 1 skipped; cross-tenant report 31 passed, 1 skipped.
+
 The suite keeps the cross-tenant checks from earlier steps (tenant-scoped reads and writes, guessed IDs, confirmation replay and stale authority) and adds tests for logging/tracing and the new boundaries.
 
 ## Architecture check
@@ -59,14 +61,15 @@ Present in this step folder:
 - `chatgpt.png`
 - `images/claude.png`
 - `images/chatgpt.png`
+- `images/ci.png`
+- `images/ci-tests.png`
+- `images/trace.png`
 
-A trace screenshot is not captured yet.
+`images/trace.png` shows a POST to `learn-mcp-step-17` `/mcp` taking 2.05s with D1 spans, a kv get of 100ms and `neon.tenant_transaction` of 996ms, with no secrets visible.
 
 ## Not done yet
 
-- CI passing is not confirmed yet.
 - Fork sync is not done.
-- Trace screenshot is not captured.
 - No defence video is recorded for this step.
 - The submission form has not been submitted.
 
