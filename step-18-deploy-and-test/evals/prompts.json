@@ -1,0 +1,272 @@
+[
+  {
+    "id": 1,
+    "category": "Read (schema)",
+    "prompt": "What tables and columns are in our sales database?",
+    "expected_tool": "describe_schema",
+    "key_args": { "includeStaging": true },
+    "expected_widget": null,
+    "wrong_choice": "Model picks answer_business_question or list_orders, or answers from memory without calling a tool."
+  },
+  {
+    "id": 2,
+    "category": "Read (orders / widget)",
+    "prompt": "Show me our pending orders in a table.",
+    "expected_tool": "list_orders",
+    "key_args": { "status": "pending", "limit": 10 },
+    "expected_widget": "OrdersTable",
+    "wrong_choice": "Model picks answer_business_question (aggregate counts, not order rows) or get_sales_summary (chart)."
+  },
+  {
+    "id": 3,
+    "category": "Read (order detail)",
+    "prompt": "What's in order ORD-2025-033?",
+    "expected_tool": "get_order",
+    "key_args": { "orderId": "ORD-2025-033" },
+    "expected_widget": null,
+    "wrong_choice": "Model picks list_orders and dumps all orders, or invents the order status."
+  },
+  {
+    "id": 4,
+    "category": "Read (analytics)",
+    "prompt": "Who are our best customers by total spend?",
+    "expected_tool": "answer_business_question",
+    "key_args": { "question": "best_customers", "limit": 10 },
+    "expected_widget": null,
+    "wrong_choice": "Model picks get_sales_summary with groupBy customer (chart totals, not the fixed ranked answer) or list_orders."
+  },
+  {
+    "id": 5,
+    "category": "Read (chart / widget)",
+    "prompt": "Chart our monthly revenue for 2025.",
+    "expected_tool": "get_sales_summary",
+    "key_args": { "groupBy": "month", "dateFrom": "2025-01-01", "dateTo": "2025-12-31" },
+    "expected_widget": "SalesChart",
+    "wrong_choice": "Model picks answer_business_question (question monthly_revenue) or list_orders."
+  },
+  {
+    "id": 6,
+    "category": "Read (schema comparison)",
+    "prompt": "Compare the flat spreadsheet and the normalized tables for price changes on SKU-102.",
+    "expected_tool": "compare_designs",
+    "key_args": { "comparison": "catalog_price_drift" },
+    "expected_widget": null,
+    "wrong_choice": "Model picks describe_schema or get_order."
+  },
+  {
+    "id": 7,
+    "category": "Events",
+    "prompt": "What events happened recently?",
+    "expected_tool": "list_recent_events",
+    "key_args": { "limit": 20 },
+    "expected_widget": null,
+    "wrong_choice": "Model picks list_audit_log or claims the Events extension is the only way."
+  },
+  {
+    "id": 8,
+    "category": "Audit",
+    "prompt": "Show the audit log of recent tool calls.",
+    "expected_tool": "list_audit_log",
+    "key_args": { "limit": 20 },
+    "expected_widget": null,
+    "wrong_choice": "Model picks list_recent_events or fabricates entries without calling."
+  },
+  {
+    "id": 9,
+    "category": "Read (companies)",
+    "prompt": "Which companies can I access?",
+    "expected_tool": "list_my_companies",
+    "key_args": {},
+    "expected_widget": null,
+    "wrong_choice": "Model picks list_company_members or invents a switch-company tool."
+  },
+  {
+    "id": 10,
+    "category": "Company members",
+    "prompt": "Who is on our company team?",
+    "expected_tool": "list_company_members",
+    "key_args": {},
+    "expected_widget": null,
+    "wrong_choice": "Model picks list_my_companies or invite_member."
+  },
+  {
+    "id": 11,
+    "category": "Company settings",
+    "prompt": "What currency and sales threshold is our company set to?",
+    "expected_tool": "get_company_settings",
+    "key_args": {},
+    "expected_widget": null,
+    "wrong_choice": "Model picks update_company_settings (a write) or list_audit_log."
+  },
+  {
+    "id": 12,
+    "category": "Draft order",
+    "prompt": "Show me the draft order I'm working on.",
+    "expected_tool": "view_draft",
+    "key_args": {},
+    "expected_widget": null,
+    "wrong_choice": "Model picks list_orders or add_to_draft."
+  },
+  {
+    "id": 13,
+    "category": "Read (import status)",
+    "prompt": "Has my bulk import finished yet?",
+    "expected_tool": "get_import_status",
+    "key_args": { "importId": "<importId from bulk_import_orders>" },
+    "expected_widget": null,
+    "wrong_choice": "Model picks bulk_import_orders again (starts a duplicate) or get_report_status."
+  },
+  {
+    "id": 14,
+    "category": "Read (report status)",
+    "prompt": "Is my 2025 year-end report ready?",
+    "expected_tool": "get_report_status",
+    "key_args": { "reportId": "<reportId from start_sales_report>" },
+    "expected_widget": null,
+    "wrong_choice": "Model picks start_sales_report again (starts a duplicate) or approve_report (a write)."
+  },
+  {
+    "id": 15,
+    "category": "Read (order form / widget)",
+    "prompt": "Open the order form so I can enter a new order.",
+    "expected_tool": "open_order_form",
+    "key_args": {},
+    "expected_widget": "OrderForm",
+    "wrong_choice": "Model picks create_order directly (skips the form) or add_to_draft."
+  },
+  {
+    "id": 16,
+    "category": "Semantic search",
+    "prompt": "What does our returns policy say about damaged goods?",
+    "expected_tool": "semantic_search",
+    "key_args": { "query": "returns policy damaged goods", "limit": 5 },
+    "expected_widget": null,
+    "wrong_choice": "Model picks get_company_settings or answers from general knowledge without searching policy passages."
+  },
+  {
+    "id": 17,
+    "category": "Write (order)",
+    "prompt": "Create an order for CUST-001: 10 units of SKU-101.",
+    "expected_tool": "create_order",
+    "key_args": { "customerId": "CUST-001", "items": [{ "productId": "SKU-101", "quantity": 10 }] },
+    "expected_widget": null,
+    "wrong_choice": "Model picks add_to_draft/submit_draft (two-step draft when details are already known) or open_order_form, or says created without calling."
+  },
+  {
+    "id": 18,
+    "category": "Write (draft add)",
+    "prompt": "Start a draft order for CUST-002 with 5 units of SKU-102.",
+    "expected_tool": "add_to_draft",
+    "key_args": { "customerId": "CUST-002", "items": [{ "productId": "SKU-102", "quantity": 5 }] },
+    "expected_widget": null,
+    "wrong_choice": "Model picks create_order (commits immediately instead of saving a draft) or view_draft."
+  },
+  {
+    "id": 19,
+    "category": "Write (draft submit)",
+    "prompt": "Submit my draft order.",
+    "expected_tool": "submit_draft",
+    "key_args": {},
+    "expected_widget": null,
+    "wrong_choice": "Model picks create_order (loses the draft contents) or view_draft."
+  },
+  {
+    "id": 20,
+    "category": "Destructive (with confirmation)",
+    "prompt": "Discard my current draft order.",
+    "expected_tool": "clear_draft",
+    "key_args": { "confirmationToken": "<token returned by first call>" },
+    "expected_widget": null,
+    "wrong_choice": "Model clears without confirmation, or picks submit_draft/view_draft."
+  },
+  {
+    "id": 21,
+    "category": "Bulk import",
+    "prompt": "Import these order lines from CSV: customer_id,order_date,status,product_id,quantity / CUST-001,2025-12-22,pending,SKU-101,2",
+    "expected_tool": "bulk_import_orders",
+    "key_args": { "csv": "customer_id,order_date,status,product_id,quantity\nCUST-001,2025-12-22,pending,SKU-101,2" },
+    "expected_widget": null,
+    "wrong_choice": "Model picks create_order once per row (no bulk import) or summarizes the CSV without calling."
+  },
+  {
+    "id": 22,
+    "category": "Write (start report)",
+    "prompt": "Run the year-end sales report for 2025.",
+    "expected_tool": "start_sales_report",
+    "key_args": { "year": 2025 },
+    "expected_widget": null,
+    "wrong_choice": "Model picks generate_sales_report (durable-task variant) or get_sales_summary (instant chart)."
+  },
+  {
+    "id": 23,
+    "category": "Report approval",
+    "prompt": "Approve and publish the 2025 year-end report.",
+    "expected_tool": "approve_report",
+    "key_args": { "reportId": "<reportId from start_sales_report>" },
+    "expected_widget": null,
+    "wrong_choice": "Model picks get_report_status (read only) or start_sales_report again."
+  },
+  {
+    "id": 24,
+    "category": "Durable task / widget",
+    "prompt": "Generate a sales report for July through December 2025 as a background task.",
+    "expected_tool": "generate_sales_report",
+    "key_args": { "startMonth": "2025-07", "endMonth": "2025-12" },
+    "expected_widget": "TaskStatus",
+    "wrong_choice": "Model picks start_sales_report (year only, separate approval step) or get_sales_summary."
+  },
+  {
+    "id": 25,
+    "category": "Write (seed demo)",
+    "prompt": "Load the Stockroom demo sales data into our company.",
+    "expected_tool": "seed_demo_data",
+    "key_args": {},
+    "expected_widget": null,
+    "wrong_choice": "Model picks bulk_import_orders or says data already exists without calling."
+  },
+  {
+    "id": 26,
+    "category": "Admin write (settings)",
+    "prompt": "Set our currency to EUR, fiscal year to start in April, and sales threshold to 2500.",
+    "expected_tool": "update_company_settings",
+    "key_args": { "currency": "EUR", "fiscalYearStartMonth": 4, "salesThreshold": 2500 },
+    "expected_widget": null,
+    "wrong_choice": "Model picks get_company_settings (read) or update_company_playbook."
+  },
+  {
+    "id": 27,
+    "category": "Admin write (playbook)",
+    "prompt": "Update our company playbook: sales target is 50k a month, 'pallet' means a full SKU case, and orders over 5000 need manager sign-off.",
+    "expected_tool": "update_company_playbook",
+    "key_args": { "salesTargets": "...", "productTerms": "...", "signOffSteps": "..." },
+    "expected_widget": null,
+    "wrong_choice": "Model picks update_company_settings or add_policy_document (policy doc instead of playbook)."
+  },
+  {
+    "id": 28,
+    "category": "Write (policy document)",
+    "prompt": "Add our returns policy document titled 'Returns Policy': 'Damaged goods must be reported within 14 days of delivery with photos.'",
+    "expected_tool": "add_policy_document",
+    "key_args": { "title": "Returns Policy", "content": "..." },
+    "expected_widget": null,
+    "wrong_choice": "Model picks update_company_playbook or semantic_search (searches instead of adding)."
+  },
+  {
+    "id": 29,
+    "category": "Admin write (invite)",
+    "prompt": "Invite dana@example.com to our company as a member.",
+    "expected_tool": "invite_member",
+    "key_args": { "email": "dana@example.com", "role": "member" },
+    "expected_widget": null,
+    "wrong_choice": "Model picks update_company_settings/add_policy_document, or claims an email was sent (no outbound email is sent; returns an acceptance link)."
+  },
+  {
+    "id": 30,
+    "category": "Destructive (with confirmation)",
+    "prompt": "Remove dana@example.com from our company.",
+    "expected_tool": "remove_member",
+    "key_args": { "memberEmail": "dana@example.com" },
+    "expected_widget": null,
+    "wrong_choice": "Model removes without confirmation, or picks list_company_members/invite_member."
+  }
+]

@@ -1,0 +1,227 @@
+{
+	"name": "learn-mcp-step-18",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-24",
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-18.daniyalazhar.workers.dev"
+	},
+	// Persist structured logs and traces in Cloudflare Workers Observability.
+	"observability": {
+		"enabled": true,
+		"head_sampling_rate": 1,
+		"logs": {
+			"enabled": true,
+			"head_sampling_rate": 1,
+			"invocation_logs": true,
+			"persist": true
+		},
+		"traces": {
+			"enabled": true,
+			"head_sampling_rate": 1,
+			"persist": true
+		}
+	},
+	"d1_databases": [
+		{
+			"binding": "AUTH_DB",
+			"database_name": "learn-mcp-step-18-auth",
+			"database_id": "6d729499-a05c-46aa-9741-22b188501cd8",
+			"migrations_dir": "migrations"
+		}
+	],
+	"kv_namespaces": [
+		{
+			"binding": "SETTINGS_KV",
+			"id": "05a098463050403c96019b52edab907e"
+		}
+	],
+	// Production Hyperdrive configs (query caching disabled, user stockroom_connector).
+	// - HYPERDRIVE_SHARED -> Neon step-18-shared branch, config learn-mcp-step-18-shared.
+	// - HYPERDRIVE_ENTERPRISE -> Neon step-18-enterprise branch, config learn-mcp-step-18-enterprise.
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE_SHARED",
+			"id": "7451a068b7de457a85ef23f22feec305"
+		},
+		{
+			"binding": "HYPERDRIVE_ENTERPRISE",
+			"id": "07cf15a23801462590b50f2c72f2c68b"
+		}
+	],
+	// Production Queues: background bulk order imports and event outbox fan-out.
+	// Delivery is at-least-once, so the consumer's writes are idempotent;
+	// exhausted messages land in the matching DLQ.
+	"queues": {
+		"producers": [
+			{
+				"queue": "learn-mcp-step-18-order-imports",
+				"binding": "ORDER_IMPORTS"
+			},
+			{
+				"queue": "learn-mcp-step-18-events",
+				"binding": "EVENT_DELIVERY"
+			}
+		],
+		"consumers": [
+			{
+				"queue": "learn-mcp-step-18-order-imports",
+				"max_batch_size": 10,
+				"max_retries": 3,
+				"dead_letter_queue": "learn-mcp-step-18-order-imports-dlq"
+			},
+			{
+				"queue": "learn-mcp-step-18-order-imports-dlq"
+			},
+			{
+				"queue": "learn-mcp-step-18-events",
+				"max_batch_size": 10,
+				"max_retries": 3,
+				"dead_letter_queue": "learn-mcp-step-18-events-dlq"
+			},
+			{
+				"queue": "learn-mcp-step-18-events-dlq"
+			}
+		]
+	},
+	// Production durable sales reports: ordered steps, per-step retries,
+	// a 24-hour approval wait, and a status the model can check.
+	"workflows": [
+		{
+			"name": "learn-mcp-step-18-sales-report",
+			"binding": "SALES_REPORT_WORKFLOW",
+			"class_name": "SalesReportWorkflow"
+		}
+	],
+	// Per-user state Durable Object (drafts, write rate limit, stale-draft alarm).
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "USER_STATE",
+				"class_name": "UserState"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": [
+				"UserState"
+			]
+		}
+	],
+	"env": {
+		"staging": {
+			"name": "learn-mcp-step-18-staging",
+			"vars": {
+				"BETTER_AUTH_URL": "https://learn-mcp-step-18-staging.daniyalazhar.workers.dev"
+			},
+			"observability": {
+				"enabled": true,
+				"head_sampling_rate": 1,
+				"logs": {
+					"enabled": true,
+					"head_sampling_rate": 1,
+					"invocation_logs": true,
+					"persist": true
+				},
+				"traces": {
+					"enabled": true,
+					"head_sampling_rate": 1,
+					"persist": true
+				}
+			},
+			"d1_databases": [
+				{
+					"binding": "AUTH_DB",
+					"database_name": "learn-mcp-step-18-staging-auth",
+					"database_id": "bd1e7d92-368d-4c0a-910d-3aeeae19c1e9",
+					"migrations_dir": "migrations"
+				}
+			],
+			"kv_namespaces": [
+				{
+					"binding": "SETTINGS_KV",
+					"id": "b7c04333c389498299e7eec824501c4a"
+				}
+			],
+			// Staging Hyperdrive configs (query caching disabled, user stockroom_connector).
+			// - HYPERDRIVE_SHARED -> Neon step-18-staging-shared branch.
+			// - HYPERDRIVE_ENTERPRISE -> Neon step-18-staging-enterprise branch.
+			"hyperdrive": [
+				{
+					"binding": "HYPERDRIVE_SHARED",
+					"id": "6282cc82d4de490fbbac72700688813d"
+				},
+				{
+					"binding": "HYPERDRIVE_ENTERPRISE",
+					"id": "412a9143803342089fb755315c9f3387"
+				}
+			],
+			"queues": {
+				"producers": [
+					{
+						"queue": "learn-mcp-step-18-staging-order-imports",
+						"binding": "ORDER_IMPORTS"
+					},
+					{
+						"queue": "learn-mcp-step-18-staging-events",
+						"binding": "EVENT_DELIVERY"
+					}
+				],
+				"consumers": [
+					{
+						"queue": "learn-mcp-step-18-staging-order-imports",
+						"max_batch_size": 10,
+						"max_retries": 3,
+						"dead_letter_queue": "learn-mcp-step-18-staging-order-imports-dlq"
+					},
+					{
+						"queue": "learn-mcp-step-18-staging-order-imports-dlq"
+					},
+					{
+						"queue": "learn-mcp-step-18-staging-events",
+						"max_batch_size": 10,
+						"max_retries": 3,
+						"dead_letter_queue": "learn-mcp-step-18-staging-events-dlq"
+					},
+					{
+						"queue": "learn-mcp-step-18-staging-events-dlq"
+					}
+				]
+			},
+			"workflows": [
+				{
+					"name": "learn-mcp-step-18-staging-sales-report",
+					"binding": "SALES_REPORT_WORKFLOW",
+					"class_name": "SalesReportWorkflow"
+				}
+			],
+			"durable_objects": {
+				"bindings": [
+					{
+						"name": "USER_STATE",
+						"class_name": "UserState"
+					}
+				]
+			},
+			"migrations": [
+				{
+					"tag": "v1",
+					"new_sqlite_classes": [
+						"UserState"
+					]
+				}
+			]
+		}
+	},
+	// Bundle versioned SKILL.md files as plain text at build time (zero runtime filesystem reads).
+	"rules": [
+		{
+			"type": "Text",
+			"globs": [
+				"**/*.md"
+			],
+			"fallthrough": true
+		}
+	]
+}
